@@ -44,7 +44,7 @@ export default async function ProjectPage({ searchParams }: { searchParams: Prom
       <main className="detail">
         <div className="detail-left">
           <div className="row">
-            <h1 className="pill">{project.title}</h1>
+            <h1 className="pill"><span>{project.title}</span>{project.client !== project.title && <span className="phone-only muted">{project.client}</span>}</h1>
             <Link href="/" className="pill"><span>Back to Overview</span><Back /></Link>
           </div>
           <section className="card" aria-label="Project details">

@@ -2,13 +2,16 @@
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;background:#fff;color:var(--ink)}
 html:has(.shell),html:has(.shell) body{overflow:hidden;overscroll-behavior:none;height:100%}
-.view{touch-action:none}
+/* One finger moves the view; two fingers still pinch to zoom */
+.view{touch-action:pinch-zoom;-webkit-user-select:none;user-select:none}
+.view a,.view img{-webkit-touch-callout:none;-webkit-user-drag:none}
 body{font-family:var(--font-body),'Helvetica Neue',Arial,sans-serif;font-size:13px;line-height:1.35;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;cursor:pointer}
 img{display:block;max-width:100%}
 /* These sit in zero-width anchor points, where max-width:100% would shrink photos to nothing */
 .ring img,.stack img,.pol-space img{max-width:none}
+.phone-only,.bars .menu-btn{display:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 
@@ -24,7 +27,6 @@ a.pill:hover,button.pill:hover,.pill[aria-expanded="true"],.pill[aria-current="p
 .bar-name{flex:2 1 420px}
 .bar{flex:1 1 180px}
 .wordmark{font-family:var(--font-display),sans-serif;font-stretch:125%;font-weight:900;font-size:12px;letter-spacing:.02em;text-transform:uppercase}
-@media (max-width:700px){.bar-name .role{display:none}.bar-name{flex-basis:100%}.bar{flex-basis:calc(33% - 10px)}}
 
 /* Stage */
 .stage{flex:1 1 auto;min-height:0;display:flex;background:var(--panel);border-radius:22px;overflow:hidden;position:relative}
@@ -117,9 +119,12 @@ sup{font-size:10px;line-height:0;margin-left:2px}
 
 /* Lightbox: the original file at full resolution */
 .lightbox{position:fixed;inset:0;z-index:9999;max-width:none;max-height:none;height:100%;margin:0;background:rgba(255,255,255,.97);padding:0;border:0;width:100%}
-.lightbox button{width:100%;height:100%;padding:28px;border:0;background:none;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
-.lightbox button:focus-visible{outline-offset:-6px}
+.lightbox-strip{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scrollbar-width:none;cursor:zoom-out;outline:0}
+.lightbox-strip::-webkit-scrollbar{display:none}
+.lightbox-strip>div{flex:0 0 100%;height:100%;padding:28px;display:flex;align-items:center;justify-content:center;scroll-snap-align:center;scroll-snap-stop:always}
 .lightbox img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.lightbox-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:999px;background:#eee;display:flex;align-items:center;justify-content:center}
+.lightbox-count{position:absolute;left:0;right:0;bottom:8px;margin:0;text-align:center;color:var(--muted);pointer-events:none}
 
 /* Page not found */
 .not-found{flex-direction:column;align-items:center;justify-content:center;gap:18px}
@@ -141,3 +146,81 @@ sup{font-size:10px;line-height:0;margin-left:2px}
 .empty{padding:80px 0;text-align:center;color:var(--muted)}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Phones, upright or sideways. Keep the sizes in step with lib/touch.ts */
+@media (max-width:720px),(max-height:480px){
+  body{font-size:14px}
+  .phone-only{display:inline}
+  .shell{min-height:0}
+  .measuring .ring,.measuring .stack,.measuring .list-names,.measuring .list-preview,.measuring .pol-space{opacity:0}
+
+  .bars{flex-wrap:nowrap;position:relative;z-index:5000}
+  .bars .bar,.bar-name .role{display:none}
+  .bars .pill{min-height:44px}
+  .bar-name{flex:1 1 auto;min-width:0;white-space:nowrap}
+  .bars .menu-btn{display:flex;flex:0 0 108px;padding:0 18px}
+  .menu{position:fixed;inset:0;z-index:-1;background:#fff;padding:78px 10px 24px;display:flex;flex-direction:column;overflow-y:auto}
+  .menu a,.menu button{display:flex;align-items:center;min-height:72px;flex:0 0 auto;padding:0 22px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-family:var(--font-display),sans-serif;font-stretch:112%;font-weight:500;font-size:34px;line-height:1.1;text-transform:uppercase}
+
+  .switch{bottom:12px}
+  .switch button,.switch a{min-height:44px;padding:0 15px}
+  .switch .switch-shop{display:none}
+  .zoom{top:12px;right:12px}
+  .zoom button,.icon-btn{width:44px;height:44px}
+  .icon-btn{top:8px;right:10px}
+  .track{display:none}
+  .ring-caption{bottom:74px}
+
+  .pol-cap{width:calc(100% - 48px);text-align:center}
+  .pol.pol-all{touch-action:auto}
+  .pol-grid{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom;padding:60px 18px 84px;display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:20px 14px;align-content:start;align-items:center}
+  .pol-grid button{padding:0;border:0;background:none}
+  .pol-grid .pol-blank{display:block;width:100%;padding:6% 6% 20%}
+  .pol-grid .pol-blank span{width:100%;height:auto;aspect-ratio:1}
+
+  .work{padding:16px 16px 84px;background:var(--panel)}
+  .work-inner{gap:14px}
+  .chips button{min-height:44px;padding:0 16px}
+  .table th:nth-child(1),.table td:nth-child(1),.table th:nth-child(4),.table td:nth-child(4){display:none}
+  .table td{padding:14px 12px 14px 0}
+  .table tbody tr{cursor:pointer}
+  .table tbody tr:active{background:var(--chip)}
+
+  .about{position:absolute;inset:0;z-index:350;background:var(--panel);padding:22px 22px 84px;flex-basis:auto}
+  .about .pill{min-height:44px;background:var(--chip)}
+  .about p a{display:inline-flex;align-items:center;min-height:44px}
+
+  /* Photos first, details after */
+  .detail{padding-top:0;flex-direction:column;flex-wrap:nowrap}
+  .detail-left{display:contents}
+  .detail-left .row{order:0}
+  .detail-left .row>*{min-height:44px}
+  .detail-left h1{font-size:14px}
+  .detail-right{order:1;flex:none}
+  .detail .card{order:2;width:100%}
+  .sizes button,.buy{min-height:44px}
+  .next{padding:24px 12px}
+  .next a{display:inline-flex;align-items:center;min-height:44px}
+  .lightbox-strip>div{padding:60px 0 40px}
+
+  .shop-scroll{padding:16px 16px 84px}
+}
+@media (max-width:720px){
+  .detail-left .row{flex-direction:column}
+  .detail-left .row>*{flex:none}
+  .gallery{columns:1}
+  .shop-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 10px}
+  .shop-head{margin-bottom:16px}
+  .list-preview{left:50%;right:auto;top:46px;width:calc(100% - 32px);transform:translateX(-50%);align-items:center;gap:3px}
+  .filters{left:0;right:0;top:auto;bottom:70px;transform:none;flex-direction:row;align-items:center;gap:4px;padding:0 16px;overflow-x:auto;overscroll-behavior:contain;touch-action:pan-x pinch-zoom;scrollbar-width:none}
+  .filters::-webkit-scrollbar{display:none}
+  .filters button{flex:none;min-width:44px;min-height:44px;padding:0 10px}
+}
+@media (max-width:360px){.bars .bar-name{padding:0 14px}.bars .menu-btn{flex-basis:92px;padding:0 14px}}
+@media (max-width:720px) and (orientation:portrait){.stack{top:46%}}
+@media (max-height:480px) and (min-width:721px){.stack{top:38%}.pol-cap{font-size:16px}.filters{top:38%}}
+/* Touch screens keep :hover after a tap, which would leave buttons looking pressed */
+@media (hover:none){
+  .zoom button:hover{background:#fff;color:var(--ink)}
+  a.pill:not([aria-current="page"]):hover,button.pill:not([aria-expanded="true"]):hover{background:#eee;color:var(--ink)}
+}
