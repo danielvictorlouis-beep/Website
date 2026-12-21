@@ -592,7 +592,7 @@ export default function Home({
               {settings.email && <p><a href={`mailto:${settings.email}`} style={{ textDecoration: 'underline' }}>{settings.email}</a></p>}
               {settings.instagram && <p><a href={settings.instagram} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>Instagram</a></p>}
             </div>
-            <button type="button" className="pill" onClick={() => setAboutOpen(false)} style={{ alignSelf: 'flex-start' }}>Close</button>
+            <button type="button" className="pill" onClick={() => setAboutOpen(false)}>Close</button>
           </aside>
         )}
       </main>
