@@ -184,6 +184,11 @@ export default function Home({
   const topIndex = Math.round(rot / ringDeg)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
   const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + ringN * 3)))
+  // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
+  const ringWidth = (i: number) => {
+    const away = (((i - topIndex) % ringN) + ringN) % ringN
+    return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
+  }
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
     setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + ringN * 3)))
@@ -350,7 +355,7 @@ export default function Home({
                     style={{ transform: ringSpot(i) }}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, 960)} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
+                      <img src={src(fr.img, ringWidth(i))} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
                     ) : (
                       <span className="ph ring-shadow" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
                     )}
