@@ -61,7 +61,11 @@ function useGlide(target: number, k = 0.14, instant = false) {
   tgt.current = target
   speed.current = k
   useEffect(() => {
-    const tick = () => {
+    let last = 0
+    const tick = (now: number) => {
+      // k is the share covered in 1/60 s, so the speed is the same at any refresh rate
+      const step = last ? Math.min((now - last) / (1000 / 60), 6) : 1
+      last = now
       const d = tgt.current - cur.current
       if (instant || Math.abs(d) < 0.0005) {
         cur.current = tgt.current
@@ -69,7 +73,7 @@ function useGlide(target: number, k = 0.14, instant = false) {
         raf.current = null
         return
       }
-      cur.current += d * speed.current
+      cur.current += d * (1 - Math.pow(1 - speed.current, step))
       setV(cur.current)
       raf.current = requestAnimationFrame(tick)
     }
