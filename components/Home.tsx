@@ -1,0 +1,408 @@
+'use client'
+
+import Link from 'next/link'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Polaroid, Project, Settings, Img } from '@/lib/data'
+import { src, ratio } from '@/lib/img'
+import Bars from './Bars'
+import Photo from './Photo'
+
+type Mode = 'ring' | 'stack' | 'list' | 'polaroid'
+type Frame = { img: Img | null; project: Project | null; key: string }
+
+const CAT_LABEL: Record<string, string> = {
+  photography: 'Photography', production: 'Production', editorial: 'Editorial', campaign: 'Campaign', music: 'Music', film: 'Film',
+}
+const cap = (c: string) => CAT_LABEL[c] || c
+
+function useReducedMotion() {
+  const [r, setR] = useState(false)
+  useEffect(() => {
+    const m = window.matchMedia('(prefers-reduced-motion: reduce)')
+    setR(m.matches)
+    const on = () => setR(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return r
+}
+
+// Spreads project photos round-robin into a fixed number of frames.
+function frames(projects: Project[], n: number): Frame[] {
+  const pools = projects.map((p) => [p.cover, ...p.gallery].filter(Boolean) as Img[])
+  const out: Frame[] = []
+  if (!projects.length) return Array.from({ length: n }, (_, i) => ({ img: null, project: null, key: 'e' + i }))
+  let round = 0
+  while (out.length < n) {
+    let added = false
+    projects.forEach((p, i) => {
+      if (out.length >= n) return
+      const pool = pools[i]
+      const img = pool.length ? pool[round % pool.length] : null
+      if (round < Math.max(pool.length, 1) || out.length < n) {
+        out.push({ img, project: p, key: `${p._id}-${round}` })
+        added = true
+      }
+    })
+    round++
+    if (!added || round > 200) break
+  }
+  return out.slice(0, n)
+}
+
+// Steps one item per wheel gesture (for Stack and List).
+function useStepper() {
+  const acc = useRef(0)
+  const last = useRef(0)
+  return (e: React.WheelEvent, fn: (dir: number) => void) => {
+    acc.current += e.deltaY
+    const now = Date.now()
+    if (Math.abs(acc.current) < 40 || now - last.current < 120) return
+    last.current = now
+    fn(acc.current > 0 ? 1 : -1)
+    acc.current = 0
+  }
+}
+
+export default function Home({
+  settings,
+  projects,
+  polaroids,
+  initialPanel,
+}: {
+  settings: Settings
+  projects: Project[]
+  polaroids: Polaroid[]
+  initialPanel?: 'work' | 'about'
+}) {
+  const L = settings.labels
+  const reduce = useReducedMotion()
+  const step = useStepper()
+  const ease = reduce ? 'none' : 'transform 0.75s cubic-bezier(0.22, 0.7, 0.2, 1)'
+
+  const [mode, setMode] = useState<Mode>('ring')
+  const [workOpen, setWorkOpen] = useState(initialPanel === 'work')
+  const [aboutOpen, setAboutOpen] = useState(initialPanel === 'about')
+
+  // ---------- Ring
+  const ringFrames = useMemo(() => frames(projects, 24), [projects])
+  const [p, setP] = useState(0)
+  const [hov, setHov] = useState<Project | null>(null)
+  const z = Math.min(p, 1)
+  const s = 1 + z * 2.6
+  const rot = Math.max(p - 1, 0) * 15
+  const step15 = Math.round(rot / 15)
+  const atTop = ringFrames[((step15 % 24) + 24) % 24]
+  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + 24 * 3)))
+
+  // ---------- Filters (Work table and Stack)
+  const cats = useMemo(() => Array.from(new Set(projects.flatMap((x) => x.categories))), [projects])
+  const [filter, setFilter] = useState('all')
+  const inF = (x: Project | null) => filter === 'all' || !!x?.categories.includes(filter)
+  const count = (c: string) => (c === 'all' ? projects.length : projects.filter((x) => x.categories.includes(c)).length)
+
+  // ---------- Stack
+  const stackAll = useMemo(() => frames(projects, Math.min(Math.max(projects.reduce((n, x) => n + 1 + x.gallery.length, 0), 12), 40)), [projects])
+  const stackVis = stackAll.filter((f) => inF(f.project))
+  const [sf, setSf] = useState(Math.floor(stackAll.length / 2))
+  const f = Math.max(0, Math.min(sf, stackVis.length - 1))
+  const stackNow = stackVis[f]?.project
+
+  // ---------- List
+  const [lp, setLp] = useState(0)
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const maxL = Math.max(projects.length - 1, 0)
+  const picked = Math.max(0, Math.min(Math.round(lp), maxL))
+  const current = projects[picked]
+  const listWheel = (dy: number) => {
+    setLp((v) => Math.max(-0.4, Math.min(v + dy / 260, maxL + 0.4)))
+    if (settle.current) clearTimeout(settle.current)
+    settle.current = setTimeout(() => setLp((v) => Math.max(0, Math.min(Math.round(v), maxL))), 160)
+  }
+
+  // ---------- Polaroids
+  const pols = polaroids.length ? polaroids : []
+  const N = pols.length
+  const [pf, setPf] = useState(Math.floor(N / 2))
+  const [pol, setPol] = useState(-1)
+  const endHi = Math.max(N - 0.5, 1)
+  const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
+  const cols = Math.ceil(Math.sqrt(N * 1.6)) || 1
+  const rows = Math.ceil(N / cols) || 1
+
+  // ---------- Work table hover
+  const [wh, setWh] = useState<string | null>(null)
+
+  const switchTo = (m: Mode) => {
+    setMode(m)
+    setWorkOpen(false)
+  }
+
+  const views: [Mode, string][] = [
+    ['ring', L.ring],
+    ['stack', L.stack],
+    ['list', L.list],
+    ['polaroid', L.polaroid],
+  ]
+
+  return (
+    <div className="shell">
+      <Bars
+        settings={settings}
+        workOpen={workOpen}
+        aboutOpen={aboutOpen}
+        onWork={() => { setWorkOpen(!workOpen); setWh(null) }}
+        onAbout={() => setAboutOpen(!aboutOpen)}
+      />
+
+      <main className="stage">
+        <section aria-label="Work" style={{ flex: '1 1 auto', minWidth: 0, position: 'relative', overflow: 'hidden' }}>
+          {/* RING */}
+          {mode === 'ring' && (
+            <div className="view" onWheel={(e) => clampP(p + (p < 1 ? e.deltaY / 500 : e.deltaY / 180))}>
+              <div className="ring" style={{ transform: `translateY(${(270 * s * z).toFixed(1)}px) scale(${s.toFixed(3)}) rotate(${(-rot).toFixed(2)}deg)`, transition: ease }}>
+                {ringFrames.map((fr, i) => (
+                  <Link
+                    key={fr.key}
+                    href={fr.project ? `/work/${fr.project.slug}` : '#'}
+                    aria-label={fr.project ? `${fr.project.client}, ${fr.project.title}` : 'Project'}
+                    onMouseEnter={() => setHov(fr.project)}
+                    onMouseLeave={() => setHov(null)}
+                    onFocus={() => setHov(fr.project)}
+                    onBlur={() => setHov(null)}
+                    style={{ transform: `translate(-50%, -50%) rotate(${i * 15}deg) translateY(-270px)` }}
+                  >
+                    {fr.img ? (
+                      <img src={src(fr.img, 480)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} className="frame-shadow" style={{ width: 46, height: 'auto', translate: '-50% -50%' }} />
+                    ) : (
+                      <span className="ph frame-shadow" style={{ width: 46, height: 58, translate: '-50% -50%', fontSize: 6 }}>{String(i + 1).padStart(2, '0')}</span>
+                    )}
+                  </Link>
+                ))}
+              </div>
+              <p className="ring-centre" style={{ opacity: z < 0.15 ? 1 : 0 }}>
+                {hov ? `${hov.client}, ${hov.title}` : settings.tagline}
+              </p>
+              <div className="zoom">
+                <button type="button" aria-label="Zoom out" onClick={() => clampP(p > 1 ? Math.round(p) - 1 : 0)}>
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" /></svg>
+                </button>
+                <button type="button" aria-label="Zoom in and turn" onClick={() => clampP(p < 1 ? 1 : Math.round(p) + 1)}>
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" strokeWidth="1.4" /></svg>
+                </button>
+              </div>
+              <div className="track" aria-hidden="true"><i style={{ top: `${Math.min(p / 8, 1) * 82}%` }} /></div>
+              {atTop?.project && (
+                <div className="ring-caption" style={{ opacity: z >= 1 ? 1 : 0 }}>
+                  <span className="muted">{[atTop.project.client, atTop.project.year].filter(Boolean).join(', ')}</span>
+                  <span>{atTop.project.title}.</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STACK */}
+          {mode === 'stack' && (
+            <div className="view" onWheel={(e) => step(e, (d) => setSf(Math.max(0, Math.min(f + d, stackVis.length - 1))))}>
+              {stackNow && (
+                <div className="stack-now">
+                  <span>{stackNow.title}</span>
+                  <span>{stackNow.client}</span>
+                  <span className="muted">{stackNow.year}</span>
+                </div>
+              )}
+              <div className="stack">
+                {stackVis.map((fr, k) => {
+                  const d = k - f
+                  const a = Math.abs(d)
+                  const sg = Math.sign(d)
+                  const x = a === 0 ? 0 : a === 1 ? sg * 290 : sg * (440 + (a - 2) * 24)
+                  const sx = a === 0 ? 0.92 : a === 1 ? 0.78 : 0.62
+                  const sc = a === 0 ? 1 : a === 1 ? 0.9 : 0.94
+                  return (
+                    <Link
+                      key={fr.key}
+                      href={fr.project ? `/work/${fr.project.slug}` : '#'}
+                      aria-label={fr.project ? `${fr.project.client}, ${fr.project.title}` : 'Project'}
+                      onFocus={() => setSf(k)}
+                      style={{
+                        zIndex: 100 - a,
+                        transform: `translate(-50%, -50%) translate(${x}px, ${(-x * 0.58).toFixed(1)}px) skewY(-24deg) scale(${(sx * sc).toFixed(3)}, ${sc})`,
+                        transition: ease,
+                      }}
+                    >
+                      <Photo img={fr.img} width={190} className="frame-shadow" label={fr.project?.client} />
+                    </Link>
+                  )
+                })}
+              </div>
+              <nav className="filters" aria-label="Filter">
+                {['all', ...cats].map((c) => (
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(0) }}>
+                    {c === 'all' ? 'all' : c}<sup>{count(c)}</sup>
+                  </button>
+                ))}
+              </nav>
+            </div>
+          )}
+
+          {/* LIST: names glide continuously with the scroll, then settle on the nearest one */}
+          {mode === 'list' && (
+            <div className="view" onWheel={(e) => listWheel(e.deltaY)} style={{ padding: 24 }}>
+              <h2 className="label">Selected work</h2>
+              <div className="list-names" aria-label="Projects">
+                {projects.map((x, i) => {
+                  const d = i - lp
+                  const ad = Math.abs(d)
+                  const y = Math.sign(d) * (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10)
+                  const sc = Math.max(0.27, 1 - 0.3 * ad)
+                  const shade = Math.round(17 + Math.min(ad, 1) * 163 + Math.max(0, Math.min(ad - 1, 3)) * 13)
+                  const style: React.CSSProperties = {
+                    position: 'absolute',
+                    left: '50%',
+                    top: 0,
+                    whiteSpace: 'nowrap',
+                    fontSize: 44,
+                    color: `rgb(${shade},${shade},${shade})`,
+                    opacity: ad > 5 ? 0 : 1,
+                    transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
+                    transition: reduce ? 'none' : 'transform 0.55s cubic-bezier(0.22, 0.7, 0.2, 1), color 0.4s, opacity 0.4s',
+                  }
+                  return i === picked ? (
+                    <Link key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</Link>
+                  ) : (
+                    <button key={x._id} type="button" onClick={() => setLp(i)} style={style}>{x.client}</button>
+                  )
+                })}
+              </div>
+              {current && (
+                <Link href={`/work/${current.slug}`} className="list-preview">
+                  <Photo img={current.cover} width={190} label="Preview" />
+                  <span>{current.title}</span>
+                  <span className="muted">{current.year}</span>
+                </Link>
+              )}
+            </div>
+          )}
+
+          {/* POLAROIDS */}
+          {mode === 'polaroid' && (
+            <div className="view pol" onWheel={(e) => { setPf(Math.max(-3, Math.min(pf + e.deltaY / 160, N + 1))); setPol(-1) }}>
+              <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
+              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => { setPf(polAll ? Math.floor(N / 2) : N + 1); setPol(-1) }}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
+              </button>
+              <div className="pol-space">
+                {pols.map((item, i) => {
+                  const t = i - pf
+                  const th = t * 0.2
+                  const R = 950
+                  const x = R * Math.sin(th)
+                  const zz = R * Math.cos(th) - R * 0.72
+                  const y = -t * 30 + 60 * Math.sin(t * 0.35)
+                  let tf = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, ${zz.toFixed(1)}px) rotateY(${(th * 57.3).toFixed(1)}deg)`
+                  let zi = Math.round(2000 + zz)
+                  let op = Math.abs(th) > 2.5 ? 0 : 1
+                  if (polAll) {
+                    const c = i % cols
+                    const r = Math.floor(i / cols)
+                    const gap = Math.min(168, 1100 / cols)
+                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${Math.min(0.86, gap / 175).toFixed(2)})`
+                    zi = 2000 + i
+                    op = 1
+                  }
+                  if (pol === i) {
+                    tf = 'translate(-50%, -50%) translate3d(-420px, -20px, 200px) scale(1.45)'
+                    zi = 3000
+                    op = 1
+                  }
+                  return (
+                    <button
+                      key={item._id}
+                      type="button"
+                      aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`}
+                      onClick={() => setPol(pol === i ? -1 : i)}
+                      style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce ? 'none' : 'transform 0.8s cubic-bezier(0.22, 0.7, 0.2, 1), opacity 0.5s' }}
+                    >
+                      {item.image ? (
+                        <Photo img={item.image} width={150} className="frame-shadow" />
+                      ) : (
+                        <span className="pol-blank frame-shadow" style={{ display: 'block' }}><span /></span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+              {pol >= 0 && pols[pol]?.caption && (
+                <p className="pol-cap" style={{ left: 'calc(50% - 420px)', top: 'calc(48% + 215px)' }}>{pols[pol].caption}</p>
+              )}
+              {!N && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add Polaroids in the dashboard.</p>}
+            </div>
+          )}
+
+          {/* WORK TABLE */}
+          {workOpen && (
+            <div className="work">
+              <div className="work-inner">
+                <div className="chips">
+                  {['all', ...cats].map((c) => (
+                    <button key={c} type="button" aria-pressed={filter === c} onClick={() => setFilter(c)}>
+                      {c === 'all' ? 'All' : cap(c)}<sup>{count(c)}</sup>
+                    </button>
+                  ))}
+                </div>
+                <table className="table">
+                  <thead>
+                    <tr><th scope="col" style={{ width: 56 }}>#</th><th scope="col">Client</th><th scope="col">Title</th><th scope="col">Category</th><th scope="col">Year</th></tr>
+                  </thead>
+                  <tbody onMouseLeave={() => setWh(null)}>
+                    {projects.map((x, i) => inF(x) && (
+                      <tr key={x._id} onMouseEnter={() => setWh(x._id)} style={{ color: !wh || wh === x._id ? '#111' : '#9a9a9a' }}>
+                        <td>P{String(i + 1).padStart(2, '0')}</td>
+                        <td>{x.client}</td>
+                        <td><Link href={`/work/${x.slug}`} onFocus={() => setWh(x._id)} style={{ textDecoration: 'underline' }}>{x.title}</Link></td>
+                        <td>{x.categories.map(cap).join(', ')}</td>
+                        <td>{x.year}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {wh && (() => {
+                  const x = projects.find((y) => y._id === wh)
+                  const imgs = x ? ([x.cover, ...x.gallery].filter(Boolean) as Img[]).slice(0, 4) : []
+                  return x && imgs.length ? (
+                    <Link href={`/work/${x.slug}`} className="strip" aria-label={`Open ${x.client}`}>
+                      {imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)}
+                    </Link>
+                  ) : null
+                })()}
+              </div>
+            </div>
+          )}
+
+          <nav className="switch" aria-label="View">
+            {views.map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={mode === id && !workOpen} onClick={() => switchTo(id)}>{label}</button>
+            ))}
+            <Link href="/shop">{L.shop}</Link>
+          </nav>
+        </section>
+
+        {aboutOpen && (
+          <aside className="about" aria-label="About">
+            {settings.information && <div><h2 className="label">Information</h2><p>{settings.information}</p></div>}
+            {!!settings.disciplines.length && <div><h2 className="label">Disciplines</h2><p>{settings.disciplines.join('\n')}</p></div>}
+            {!!settings.clients.length && <div><h2 className="label">Selected clients</h2><p>{settings.clients.join('\n')}</p></div>}
+            {!!settings.publications.length && <div><h2 className="label">Publications</h2><p>{settings.publications.join('\n')}</p></div>}
+            <div>
+              <h2 className="label">Contact</h2>
+              {settings.email && <p><a href={`mailto:${settings.email}`} style={{ textDecoration: 'underline' }}>{settings.email}</a></p>}
+              {settings.instagram && <p><a href={settings.instagram} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>Instagram</a></p>}
+            </div>
+            <button type="button" className="pill" onClick={() => setAboutOpen(false)} style={{ alignSelf: 'flex-start' }}>Close</button>
+          </aside>
+        )}
+      </main>
+    </div>
+  )
+}
