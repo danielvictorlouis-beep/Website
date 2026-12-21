@@ -23,6 +23,6 @@ export const imageField = (name: string, title: string, description?: string) =>
   title,
   type: 'image',
   description,
-  options: { hotspot: false, metadata: ['dimensions', 'lqip'] },
+  options: { hotspot: false, metadata: ['lqip'] },
   fields: [{ name: 'alt', title: 'Description (for screen readers)', type: 'string' }],
 })
