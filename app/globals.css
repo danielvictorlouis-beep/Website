@@ -237,7 +237,7 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
   .filters button{flex:none;min-width:44px;min-height:44px;padding:0 10px}
 }
 @media (max-width:720px) and (orientation:portrait){.stack{top:46%}}
-@media (max-height:480px) and (min-width:721px){.stack{top:38%}.pol-cap{font-size:16px}.filters{top:38%}}
+@media (max-height:480px) and (min-width:721px){.stack{top:38%}.pol-cap{font-size:16px}.filters{top:38%;display:grid;grid-auto-flow:column;grid-template-rows:repeat(4,44px);align-items:stretch;gap:0 12px;justify-items:end}.filters button{min-width:44px;padding:0;text-align:right}}
 /* Touch screens keep :hover after a tap, which would leave buttons looking pressed */
 @media (hover:none){
   .zoom button:hover{color:var(--ink)}
