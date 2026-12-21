@@ -15,7 +15,7 @@ export default async function ShopPage() {
       <main className="stage">
         <ShopGrid products={products} label={L.shop} />
         <nav className="switch" aria-label="View">
-          {[L.ring, L.stack, L.list, L.polaroid].map((l) => <Link key={l} href="/">{l}</Link>)}
+          {(['ring', 'stack', 'list', 'polaroid'] as const).map((v) => <Link key={v} href={v === 'ring' ? '/' : `/?view=${v}`}>{L[v]}</Link>)}
           <span aria-current="page">{L.shop}</span>
         </nav>
       </main>
