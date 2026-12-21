@@ -50,6 +50,26 @@ function frames(projects: Project[], n: number): Frame[] {
   return out.slice(0, n)
 }
 
+// Collects wheel movement and applies it once per screen refresh, so a fast
+// trackpad doesn't trigger dozens of redraws a second.
+function useFrameWheel(apply: (dy: number) => void) {
+  const pending = useRef(0)
+  const raf = useRef<number | null>(null)
+  const fn = useRef(apply)
+  fn.current = apply
+  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
+  return (e: React.WheelEvent) => {
+    pending.current += e.deltaY
+    if (raf.current) return
+    raf.current = requestAnimationFrame(() => {
+      raf.current = null
+      const dy = pending.current
+      pending.current = 0
+      if (dy) fn.current(dy)
+    })
+  }
+}
+
 // Steps one item per wheel gesture (for Stack and List).
 function useStepper() {
   const acc = useRef(0)
@@ -78,7 +98,7 @@ export default function Home({
   const L = settings.labels
   const reduce = useReducedMotion()
   const step = useStepper()
-  const ease = reduce ? 'none' : 'transform 0.75s cubic-bezier(0.22, 0.7, 0.2, 1)'
+  const ease = reduce ? 'none' : 'transform 0.4s cubic-bezier(0.16, 1, 0.3, 1)'
 
   const [mode, setMode] = useState<Mode>('ring')
   const [workOpen, setWorkOpen] = useState(initialPanel === 'work')
@@ -94,6 +114,7 @@ export default function Home({
   const step15 = Math.round(rot / 15)
   const atTop = ringFrames[((step15 % 24) + 24) % 24]
   const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + 24 * 3)))
+  const ringWheel = useFrameWheel((dy) => setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + 24 * 3))))
 
   // ---------- Filters (Work table and Stack)
   const cats = useMemo(() => Array.from(new Set(projects.flatMap((x) => x.categories))), [projects])
@@ -114,7 +135,8 @@ export default function Home({
   const maxL = Math.max(projects.length - 1, 0)
   const picked = Math.max(0, Math.min(Math.round(lp), maxL))
   const current = projects[picked]
-  const listWheel = (dy: number) => {
+  const listWheelFrame = useFrameWheel((dy) => listWheel(dy))
+  function listWheel(dy: number) {
     setLp((v) => Math.max(-0.4, Math.min(v + dy / 260, maxL + 0.4)))
     if (settle.current) clearTimeout(settle.current)
     settle.current = setTimeout(() => setLp((v) => Math.max(0, Math.min(Math.round(v), maxL))), 160)
@@ -125,6 +147,7 @@ export default function Home({
   const N = pols.length
   const [pf, setPf] = useState(Math.floor(N / 2))
   const [pol, setPol] = useState(-1)
+  const polWheel = useFrameWheel((dy) => { setPf((v) => Math.max(-3, Math.min(v + dy / 160, N + 1))); setPol(-1) })
   const endHi = Math.max(N - 0.5, 1)
   const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
   const cols = Math.ceil(Math.sqrt(N * 1.6)) || 1
@@ -159,8 +182,8 @@ export default function Home({
         <section aria-label="Work" style={{ flex: '1 1 auto', minWidth: 0, position: 'relative', overflow: 'hidden' }}>
           {/* RING */}
           {mode === 'ring' && (
-            <div className="view" onWheel={(e) => clampP(p + (p < 1 ? e.deltaY / 500 : e.deltaY / 180))}>
-              <div className="ring" style={{ transform: `translateY(${(270 * s * z).toFixed(1)}px) scale(${s.toFixed(3)}) rotate(${(-rot).toFixed(2)}deg)`, transition: ease }}>
+            <div className="view" onWheel={ringWheel}>
+              <div className="ring" style={{ willChange: 'transform', transform: `translateY(${(270 * s * z).toFixed(1)}px) scale(${s.toFixed(3)}) rotate(${(-rot).toFixed(2)}deg)`, transition: ease }}>
                 {ringFrames.map((fr, i) => (
                   <Link
                     key={fr.key}
@@ -173,9 +196,9 @@ export default function Home({
                     style={{ transform: `translate(-50%, -50%) rotate(${i * 15}deg) translateY(-270px)` }}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, 480)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} className="frame-shadow" style={{ width: 46, height: 'auto', translate: '-50% -50%' }} />
+                      <img src={src(fr.img, 480)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} decoding="async" style={{ width: 46, height: 'auto', translate: '-50% -50%' }} />
                     ) : (
-                      <span className="ph frame-shadow" style={{ width: 46, height: 58, translate: '-50% -50%', fontSize: 6 }}>{String(i + 1).padStart(2, '0')}</span>
+                      <span className="ph" style={{ width: 46, height: 58, translate: '-50% -50%', fontSize: 6 }}>{String(i + 1).padStart(2, '0')}</span>
                     )}
                   </Link>
                 ))}
@@ -248,7 +271,7 @@ export default function Home({
 
           {/* LIST: names glide continuously with the scroll, then settle on the nearest one */}
           {mode === 'list' && (
-            <div className="view" onWheel={(e) => listWheel(e.deltaY)} style={{ padding: 24 }}>
+            <div className="view" onWheel={listWheelFrame} style={{ padding: 24 }}>
               <h2 className="label">Selected work</h2>
               <div className="list-names" aria-label="Projects">
                 {projects.map((x, i) => {
@@ -266,7 +289,7 @@ export default function Home({
                     color: `rgb(${shade},${shade},${shade})`,
                     opacity: ad > 5 ? 0 : 1,
                     transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
-                    transition: reduce ? 'none' : 'transform 0.55s cubic-bezier(0.22, 0.7, 0.2, 1), color 0.4s, opacity 0.4s',
+                    transition: reduce ? 'none' : 'transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), color 0.35s, opacity 0.35s',
                   }
                   return i === picked ? (
                     <Link key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</Link>
@@ -287,7 +310,7 @@ export default function Home({
 
           {/* POLAROIDS */}
           {mode === 'polaroid' && (
-            <div className="view pol" onWheel={(e) => { setPf(Math.max(-3, Math.min(pf + e.deltaY / 160, N + 1))); setPol(-1) }}>
+            <div className="view pol" onWheel={polWheel}>
               <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
               <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => { setPf(polAll ? Math.floor(N / 2) : N + 1); setPol(-1) }}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
@@ -322,7 +345,7 @@ export default function Home({
                       type="button"
                       aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`}
                       onClick={() => setPol(pol === i ? -1 : i)}
-                      style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce ? 'none' : 'transform 0.8s cubic-bezier(0.22, 0.7, 0.2, 1), opacity 0.5s' }}
+                      style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce ? 'none' : 'transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
                     >
                       {item.image ? (
                         <Photo img={item.image} width={150} className="frame-shadow" />
