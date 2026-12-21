@@ -26,7 +26,7 @@ export default function ShopGrid({ products, label }: { products: Product[]; lab
           {shown.map((p) => (
             <Link key={p._id} href={`/shop/${p.slug}`}>
               <Photo img={p.images[0]} sizes="(max-width: 700px) 50vw, 25vw" label={p.name} />
-              <span className="spread"><span>{p.name}</span><span>{p.price}</span></span>
+              <span className="spread"><span className="name">{p.name}</span><span>{p.price}</span></span>
               <span className="spread muted"><span>{p.category}</span><span>{p.status}</span></span>
             </Link>
           ))}

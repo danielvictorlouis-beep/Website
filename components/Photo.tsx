@@ -5,6 +5,7 @@ import { src, srcSet, ratio } from '@/lib/img'
 export default function Photo({
   img,
   width,
+  zoom = 1,
   sizes,
   label,
   className,
@@ -13,6 +14,7 @@ export default function Photo({
 }: {
   img?: Img | null
   width?: number // fixed display width in px; height follows the photo
+  zoom?: number // how much the photo is enlarged on screen, so it loads sharp enough
   sizes?: string
   label?: string
   className?: string
@@ -28,7 +30,7 @@ export default function Photo({
   }
   return (
     <img
-      src={src(img, width ? width * 2 : 1600)}
+      src={src(img, width ? Math.round(width * 2 * zoom) : 1600)}
       srcSet={width ? undefined : srcSet(img)}
       sizes={width ? undefined : sizes || '100vw'}
       width={img.width}

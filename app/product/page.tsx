@@ -45,7 +45,7 @@ export default async function ProductPage({ searchParams }: { searchParams: Prom
             </Link>
           </div>
           <section className="card" aria-label="Product details">
-            <h2 className="label" style={{ paddingBottom: 8, borderBottom: '1px solid #dadada' }}>Information</h2>
+            <h2 className="label" style={{ paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>Information</h2>
             <dl>
               {rows.filter(([, v]) => v).map(([k, v]) => (
                 <div key={k} style={{ display: 'contents' }}><dt>{k}:</dt><dd>{v}</dd></div>
@@ -53,7 +53,7 @@ export default async function ProductPage({ searchParams }: { searchParams: Prom
             </dl>
             {product.description && (
               <>
-                <h2 className="label" style={{ marginTop: 10, paddingBottom: 8, borderBottom: '1px solid #dadada' }}>Description</h2>
+                <h2 className="label" style={{ marginTop: 10, paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>Description</h2>
                 <p>{product.description}</p>
               </>
             )}

@@ -48,7 +48,7 @@ export default async function ProjectPage({ searchParams }: { searchParams: Prom
             <Link href="/" className="pill"><span>Back to Overview</span><Back /></Link>
           </div>
           <section className="card" aria-label="Project details">
-            <h2 className="label" style={{ paddingBottom: 8, borderBottom: '1px solid #dadada' }}>Information</h2>
+            <h2 className="label" style={{ paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>Information</h2>
             <dl>
               {rows.filter(([, v]) => v).map(([k, v]) => (
                 <div key={k} style={{ display: 'contents' }}><dt>{k}:</dt><dd>{v}</dd></div>
@@ -56,7 +56,7 @@ export default async function ProjectPage({ searchParams }: { searchParams: Prom
             </dl>
             {project.description && (
               <>
-                <h2 className="label" style={{ marginTop: 10, paddingBottom: 8, borderBottom: '1px solid #dadada' }}>Description</h2>
+                <h2 className="label" style={{ marginTop: 10, paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>Description</h2>
                 <p>{project.description}</p>
               </>
             )}

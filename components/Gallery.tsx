@@ -1,22 +1,20 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Img } from '@/lib/data'
 import Photo from './Photo'
 
 // Photos at their own proportions; clicking one opens the original file, full size.
 export default function Gallery({ images, label }: { images: Img[]; label: string }) {
   const [open, setOpen] = useState<Img | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null)
-    document.addEventListener('keydown', onKey)
+    // A modal dialog keeps the keyboard inside, closes on Escape and hands focus back to the photo.
+    if (!dialog.current?.open) dialog.current?.showModal()
     document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-    }
+    return () => { document.body.style.overflow = '' }
   }, [open])
 
   if (!images.length) {
@@ -39,9 +37,11 @@ export default function Gallery({ images, label }: { images: Img[]; label: strin
         ))}
       </div>
       {open && (
-        <button type="button" className="lightbox" onClick={() => setOpen(null)} aria-label="Close full-size image">
-          <img src={open.url} alt={open.alt || ''} width={open.width} height={open.height} />
-        </button>
+        <dialog ref={dialog} className="lightbox" aria-label={open.alt || `${label}, full size`} onClose={() => setOpen(null)}>
+          <button type="button" onClick={() => dialog.current?.close()} aria-label="Close full-size image">
+            <img src={open.url} alt="" width={open.width} height={open.height} />
+          </button>
+        </dialog>
       )}
     </>
   )
