@@ -480,7 +480,8 @@ export default function Home({
                   const th = t * 0.2
                   const R = 950
                   const x = R * Math.sin(th)
-                  const zz = R * Math.cos(th) - R * 0.72
+                  // Behind an open Polaroid in the centre, the rest step back so none shows through it
+                  const zz = R * Math.cos(th) - R * 0.72 - (pol >= 0 && polCentred ? 150 : 0)
                   const y = -t * 30 + 60 * Math.sin(t * 0.35)
                   let tf = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, ${zz.toFixed(1)}px) rotateY(${(th * 57.3).toFixed(1)}deg)`
                   let zi = Math.round(2000 + zz)
@@ -506,7 +507,7 @@ export default function Home({
                       type="button"
                       aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`}
                       aria-pressed={pol === i}
-                      onClick={() => polToggle(() => setPol(pol === i ? -1 : i))}
+                      onClick={() => polToggle(() => { setPol(pol === i ? -1 : i); if (polCentred) setPf(i) })}
                       onFocus={(e) => { if (!polAll && e.currentTarget.matches(':focus-visible')) { setPf(i); setPol(-1) } }}
                       style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
                     >
