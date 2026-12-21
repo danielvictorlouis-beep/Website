@@ -21,13 +21,14 @@ img{display:block;max-width:100%}
 
 /* Top bar: plain text on white, one hairline. Nothing on the site has rounded corners or filled buttons,
    except the black Buy button and the chosen size. */
-.bars{display:flex;flex-wrap:wrap;gap:0 32px;padding:0 24px;border-bottom:1px solid var(--line)}
+.bars{display:flex;gap:0 32px;padding:0 24px;border-bottom:1px solid var(--line)}
 .pill{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:0;background:none;border:0;color:var(--ink);text-align:left}
 a.pill:hover span:first-child,button.pill:hover span:first-child,.pill[aria-expanded="true"] span:first-child,.pill[aria-current="page"] span:first-child,.about .pill{text-decoration:underline;text-underline-offset:4px}
 .bar-name.pill:hover span:first-child{text-decoration:none}
 .pill .plus{font-size:15px;line-height:1}
-.bar-name{flex:2 1 420px}
-.bar{flex:1 1 200px}
+.bar-name{flex:2 1 340px;white-space:nowrap}
+.bar{flex:1 1 100px}
+@media (max-width:860px){.bar-name{flex-basis:200px}.bar-name .role{display:none}}
 .wordmark{font-family:var(--font-display),sans-serif;font-stretch:125%;font-weight:900;font-size:12px;letter-spacing:.02em;text-transform:uppercase}
 
 /* Stage */
@@ -170,7 +171,7 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
   .shell{min-height:0}
   .measuring .ring,.measuring .stack,.measuring .list-names,.measuring .list-preview,.measuring .pol-space{opacity:0}
 
-  .bars{flex-wrap:nowrap;padding:0 16px;background:#fff;position:relative;z-index:5000}
+  .bars{padding:0 16px;background:#fff;position:relative;z-index:5000}
   .bars .bar,.bar-name .role{display:none}
   .bars .pill{min-height:44px}
   .bar-name{flex:1 1 auto;min-width:0;white-space:nowrap}
@@ -197,7 +198,7 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
   .work{padding:16px 16px 84px;background:var(--panel)}
   .work-inner{gap:14px}
   .chips{gap:0 20px}
-  .chips button{min-height:44px}
+  .chips button{min-width:44px;min-height:44px;text-align:left}
   .table th:nth-child(1),.table td:nth-child(1),.table th:nth-child(4),.table td:nth-child(4){display:none}
   .table td{padding:14px 12px 14px 0}
   .table tbody tr{cursor:pointer}

@@ -160,15 +160,16 @@ export default function Home({
   }, [workOpen, aboutOpen])
 
   // ---------- Ring
-  // Phones get fewer, larger photos on a circle that fits the screen.
-  const ringN = Math.max(phone ? 16 : 24, projects.length)
+  // The circle fills the stage. Photos are as wide as they can be before upright ones touch their neighbours.
+  const ringN = Math.max(14, projects.length)
   const ringDeg = 360 / ringN
   const ringFrames = useMemo(() => frames(projects, ringN), [projects, ringN])
   const ringH = phone ? h - 66 : h
-  const ringR = phone ? Math.max(40, (Math.min(w, ringH) / 2 - 8) / 1.19) : 270
-  const ringThumb = phone ? ringR * 0.245 : 46
+  const ringRoom = phone ? Math.min(w, ringH) / 2 - 8 : Math.min(w / 2 - 48, h * 0.48 - 12, h * 0.52 - 64)
+  const ringR = Math.max(40, ringRoom / 1.27)
+  const ringThumb = (ringR * 4.76) / ringN
   const ringTop = phone ? `${ringH / 2}px` : '48%'
-  const ringZoom = phone ? Math.max(1.5, Math.min(w * 0.46, (ringH - 120) / 1.5) / ringThumb) : 3.6
+  const ringZoom = Math.max(1.5, (phone ? Math.min(w * 0.6, (ringH - 120) / 1.5) : Math.min(w * 0.26, (h - 300) / 1.5)) / ringThumb)
   const [spin, setSpin] = useState(0)
   const [spun, setSpun] = useState(false)
   // A sideways phone is too short for the whole circle, so it opens on the top of the arc.
@@ -178,17 +179,14 @@ export default function Home({
   const [hov, setHov] = useState<Project | null>(null)
   const gp = useGlide(p, 0.12, reduce)
   const z = Math.min(gp, 1)
-  // At rest the whole circle (270 radius plus photos) fits between the top edge and the view switch.
-  // On phones ringR already fits, so there is nothing left to shrink.
-  const fit = phone ? 1 : Math.min(1, (h * 0.48 - 12) / 305, (h * 0.52 - 64) / 305)
-  const s = (1 + z * (ringZoom - 1)) * (fit + (1 - fit) * z)
+  const s = 1 + z * (ringZoom - 1)
   const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
   const topIndex = Math.round(rot / ringDeg)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
-  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + 24 * 3)))
+  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + ringN * 3)))
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + 24 * 3)))
+    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + ringN * 3)))
     if (ringSettle.current) clearTimeout(ringSettle.current)
     ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.round(v) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
   })
@@ -258,9 +256,12 @@ export default function Home({
     end: (_vx, vy) => { setTouching(false); setLp((v) => clamp(Math.round(v - (vy * 160) / 50), 0, maxL)) },
   })
   // On phones the preview sits above the names, sized to the room that is left.
-  const listTop = narrow ? h * 0.64 : sideways ? (h - 66) / 2 : h / 2
+  const listTop = narrow ? h * 0.7 : sideways ? (h - 66) / 2 : h / 2
   const listRoom = narrow ? listTop - 175 : h - 130
-  const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, narrow ? Math.min(w - 48, 260) : 190))
+  // Beside the names, the preview takes the space the longest name leaves free.
+  const listLongest = Math.max(0, ...projects.map((x) => x.client.length)) * 35
+  const listMax = narrow ? w - 32 : clamp(w / 2 - 48 - listLongest / 2, 190, 420)
+  const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, listMax))
 
   // ---------- Polaroids
   const pols = polaroids.length ? polaroids : []
@@ -282,12 +283,12 @@ export default function Home({
   })
   const endHi = Math.max(N - 0.5, 1)
   const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
-  const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(0.85, h / 400) : 1
+  const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : polAll ? 1 : clamp(Math.min(w / 950, h / 560), 1, 1.6)
   const polTop = sideways ? '38%' : '48%'
   const polCentred = w < 1100 // no room to park an open Polaroid at the side
   const polOpen = pol >= 0 ? pols[pol] : undefined
   const polTall = 150 / ratio(polOpen?.image, polOpen?.image ? 0.8 : 150 / 172)
-  const polZoom = polCentred ? clamp(Math.min((w * 0.72) / (188 * polScale), (h * (sideways ? 0.42 : 0.5)) / (polTall * 1.25 * polScale)), 0.6, 1.8) : 1.45
+  const polZoom = polCentred ? clamp(Math.min((w * 0.82) / (188 * polScale), (h * (sideways ? 0.42 : 0.5)) / (polTall * 1.25 * polScale)), 0.6, 1.8) : 1.45
   const polDrag = useDrag({
     start: () => { if (!polAll) { setTouching(true); setPol(-1); setPolAnim(false) } },
     move: (dx) => { if (!polAll) setPf((v) => clamp(v - dx / (245 * polScale), 0, Math.max(N - 1, 0))) },
@@ -295,9 +296,9 @@ export default function Home({
   })
   const cols = Math.ceil(Math.sqrt(N * 1.25)) || 1
   const rows = Math.ceil(N / cols) || 1
-  const gap = Math.min(168, 1100 / cols, (w - 48) / cols, (h - 130) / (rows * 1.06))
+  const gap = Math.min(260, (w - 48) / cols, (h - 130) / (rows * 1.06))
   // How far left of centre a pulled-out Polaroid lands, kept inside the stage
-  const pulled = Math.max(0, Math.min(525, w / 2 - 160))
+  const pulled = Math.max(0, Math.min(525, w / 2 - 24 - 136 * polScale))
 
   // ---------- Work table hover
   const [wh, setWh] = useState<string | null>(null)
@@ -349,7 +350,7 @@ export default function Home({
                     style={{ transform: ringSpot(i) }}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, 640)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s, height: 'auto' }} />
+                      <img src={src(fr.img, 960)} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
                     ) : (
                       <span className="ph ring-shadow" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
                     )}
@@ -438,7 +439,7 @@ export default function Home({
                     fontSize: Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)),
                     color: `rgb(${shade},${shade},${shade})`,
                     opacity: !phone ? 1 : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
-                    visibility: narrow && (d < -1.25 || d > 4) ? 'hidden' : undefined,
+                    visibility: narrow && (d < -1.25 || d > 3.25) ? 'hidden' : undefined,
                     transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
                   }
                   return i === picked ? (
@@ -449,7 +450,7 @@ export default function Home({
                 })}
               </div>
               {current && (
-                <Link href={`/work/${current.slug}`} className="list-preview">
+                <Link href={`/work/${current.slug}`} className="list-preview" style={narrow ? undefined : { width: listPhoto }}>
                   <Photo img={current.cover} width={listPhoto} label="Preview" />
                   <span className="name">{current.title}</span>
                   <span className="muted">{current.year}</span>
@@ -474,7 +475,7 @@ export default function Home({
                   ))}
                 </div>
               ) : (
-              <div className="pol-space" style={polScale === 1 ? undefined : { top: polTop, transform: `scale(${polScale.toFixed(3)})` }}>
+              <div className="pol-space" style={{ top: polTop, transform: `scale(${polScale.toFixed(3)})`, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)' }}>
                 {pols.map((item, i) => {
                   const t = i - gpf
                   const th = t * 0.2
@@ -489,7 +490,7 @@ export default function Home({
                   if (polAll) {
                     const c = i % cols
                     const r = Math.floor(i / cols)
-                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${Math.min(0.86, gap / 175).toFixed(2)})`
+                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${(gap / 195).toFixed(2)})`
                     zi = 2000 + i
                     op = 1
                   }
@@ -497,7 +498,7 @@ export default function Home({
                   if (pol === i) {
                     tf = polCentred
                       ? `translate(-50%, -50%) translate3d(0, -20px, 200px) scale(${polZoom.toFixed(3)})`
-                      : `translate(-50%, -50%) translate3d(${(-pulled * 0.7).toFixed(1)}px, -18px, 300px) scale(1.27)`
+                      : `translate(-50%, -50%) translate3d(${((-pulled * 0.7) / polScale).toFixed(1)}px, -18px, 300px) scale(1.27)`
                     zi = 3000
                     op = 1
                   }
@@ -512,7 +513,7 @@ export default function Home({
                       style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
                     >
                       {item.image ? (
-                        <Photo img={item.image} width={150} zoom={1.8} className="pol-shadow" />
+                        <Photo img={item.image} width={150} zoom={3} className="pol-shadow" />
                       ) : (
                         <span className="pol-blank pol-shadow" style={{ display: 'block' }}><span /></span>
                       )}
@@ -522,7 +523,7 @@ export default function Home({
               </div>
               )}
               {pol >= 0 && pols[pol]?.caption && (
-                <p className="pol-cap" style={polCentred ? { left: '50%', top: `calc(${polTop} + ${(((polTall / 2) * polZoom - 20) * 1.25 * polScale + (sideways ? 18 : 30)).toFixed(0)}px)` } : { left: `calc(50% - ${pulled}px)`, top: 'calc(48% + 215px)' }}>{pols[pol].caption}</p>
+                <p className="pol-cap" style={polCentred ? { left: '50%', top: `calc(${polTop} + ${(((polTall / 2) * polZoom - 20) * 1.25 * polScale + (sideways ? 18 : 30)).toFixed(0)}px)` } : { left: `calc(50% - ${pulled}px)`, top: `calc(48% + ${((polTall * 0.907 - 26) * polScale + h * 0.026 + 24).toFixed(0)}px)` }}>{pols[pol].caption}</p>
               )}
               {!N && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add Polaroids in the dashboard.</p>}
             </div>
