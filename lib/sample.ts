@@ -10,21 +10,26 @@ const projects: Project[] = [
   p('okhtein-aya-x-cybex', 'Okhtein', 'Aya × Cybex', ['campaign', 'photography'], '2026', 'Photography', 'Brand campaign, with Echo Agency', ''),
   p('sole-dxb', 'Sole DXB', 'Festival coverage', ['photography', 'production'], '', 'Photography, production lead', 'Festival coverage in Dubai', 'Shot alongside Omar Abul-Ata while running the production team and its video deliverables.'),
   p('paris-fashion-week', 'Paris Fashion Week', 'Paris Fashion Week', ['photography', 'editorial'], '', 'Photography', '', ''),
+  p('on-tour', 'On tour', 'On tour', ['production', 'music'], '', 'Producer, photographer', 'Full tour coverage', 'Tour coverage: stills, recaps and social content for the artist.'),
   p('billboard', 'Billboard', 'Billboard Canada × Arabia', ['editorial', 'production'], '', 'Digital producer', 'Billboard Canada × Billboard Arabia', ''),
-  p('mille-world-thelonious-stokes', 'Mille World', 'Thelonious Stokes', ['editorial'], '', 'Writer', 'Interview, Mille World Magazine', 'An interview with performance artist Thelonious Stokes, in the magazine’s Q&A format.'),
+  p('red-bull', 'Red Bull', 'Red Bull', ['campaign', 'production'], '', '', '', ''),
+  p('mille-world-thelonious-stokes', 'Mille World', 'Thelonious Stokes', ['editorial'], '', 'Writer', 'Interview, Mille World Magazine', 'An interview with performance artist Thelonious Stokes, in the magazine’s Q&A format, with quote cards for Instagram.'),
   p('kimchi-molokhia', 'Kimchi Molokhia', 'Feature film', ['film'], '', 'Director', 'First feature, with Butter Films', 'Co-written with Seif Omar, with FalafelKimchi in the lead.'),
 ]
 
-const pr = (slug: string, name: string, category: string, format: string, sizes: string[] = []): Product => ({
-  _id: slug, slug, name, category, format, sizes, status: 'Coming soon', images: [],
+const pr = (slug: string, name: string, category: string, format: string, description = '', sizes: string[] = []): Product => ({
+  _id: slug, slug, name, category, format, description, sizes, status: 'Coming soon', images: [],
 })
 
 const products: Product[] = [
-  pr('graphic-tee-01', 'Graphic tee 01', 'T-shirts', 'Heavyweight cotton', ['S', 'M', 'L', 'XL']),
-  pr('poster-01', 'Poster 01', 'Posters', 'A2'),
-  pr('postcard-set', 'Postcard set', 'Postcards', 'Set of cards'),
-  pr('polaroid-frame', 'Polaroid frame', 'Frames', 'Fits one instant print'),
+  pr('graphic-tee-01', 'Graphic tee 01', 'T-shirts', 'Sizes S, M, L, XL', 'Heavyweight cotton tee with a print from the archive.', ['S', 'M', 'L', 'XL']),
+  pr('graphic-tee-02', 'Graphic tee 02', 'T-shirts', 'Sizes S, M, L, XL', '', ['S', 'M', 'L', 'XL']),
+  pr('poster-01', 'Poster 01', 'Posters', '', 'Printed from the original film scan.'),
+  pr('poster-02', 'Poster 02', 'Posters', ''),
+  pr('postcard-set', 'Postcard set', 'Postcards', '', 'A set of postcards from the film archive.'),
+  pr('polaroid-frame', 'Polaroid frame', 'Frames', 'Fits one instant print', 'A frame made for a single Polaroid.'),
   pr('photo-book', 'Photo book', 'Books', ''),
+  pr('magazine', 'Magazine', 'Books', ''),
 ]
 
 const polaroids: Polaroid[] = Array.from({ length: 20 }, (_, i) => ({ _id: 'pol' + i, caption: '', image: null }))

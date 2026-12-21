@@ -18,6 +18,18 @@ const CAT_LABEL: Record<string, string> = {
   photography: 'Photography', production: 'Production', editorial: 'Editorial', campaign: 'Campaign', music: 'Music', film: 'Film',
 }
 const cap = (c: string) => CAT_LABEL[c] || c
+const CAT_ORDER = Object.keys(CAT_LABEL)
+
+// List view on larger screens: size, grey and distance from the middle for each step away from the picked name
+const LIST_SIZE = [44, 30, 22, 16, 12]
+const LIST_GREY = [17, 180, 196, 210, 220]
+const LIST_Y = [0, 41, 70, 92, 108]
+function listStep(steps: number[], ad: number, beyond = 0) {
+  const last = steps.length - 1
+  if (ad >= last) return steps[last] + (ad - last) * beyond
+  const i = Math.floor(ad)
+  return steps[i] + (steps[i + 1] - steps[i]) * (ad - i)
+}
 
 function useReducedMotion() {
   const [r, setR] = useState(false)
@@ -31,27 +43,12 @@ function useReducedMotion() {
   return r
 }
 
-// Spreads project photos round-robin into a fixed number of frames.
+// One frame per project, showing its cover. Any frames left over stay empty.
 function frames(projects: Project[], n: number): Frame[] {
-  const pools = projects.map((p) => [p.cover, ...p.gallery].filter(Boolean) as Img[])
-  const out: Frame[] = []
-  if (!projects.length) return Array.from({ length: n }, (_, i) => ({ img: null, project: null, key: 'e' + i }))
-  let round = 0
-  while (out.length < n) {
-    let added = false
-    projects.forEach((p, i) => {
-      if (out.length >= n) return
-      const pool = pools[i]
-      const img = pool.length ? pool[round % pool.length] : null
-      if (round < Math.max(pool.length, 1) || out.length < n) {
-        out.push({ img, project: p, key: `${p._id}-${round}` })
-        added = true
-      }
-    })
-    round++
-    if (!added || round > 200) break
-  }
-  return out.slice(0, n)
+  return Array.from({ length: n }, (_, i) => {
+    const p = projects[i]
+    return { img: p ? p.cover || p.gallery[0] || null : null, project: p || null, key: p ? p._id : 'e' + i }
+  })
 }
 
 // Eases a value toward its target on every screen refresh (no CSS transitions to fight).
@@ -164,7 +161,7 @@ export default function Home({
 
   // ---------- Ring
   // Phones get fewer, larger photos on a circle that fits the screen.
-  const ringN = phone ? 16 : 24
+  const ringN = Math.max(phone ? 16 : 24, projects.length)
   const ringDeg = 360 / ringN
   const ringFrames = useMemo(() => frames(projects, ringN), [projects, ringN])
   const ringH = phone ? h - 66 : h
@@ -183,7 +180,7 @@ export default function Home({
   const z = Math.min(gp, 1)
   // At rest the whole circle (270 radius plus photos) fits between the top edge and the view switch.
   // On phones ringR already fits, so there is nothing left to shrink.
-  const fit = phone ? 1 : Math.min(1, (h * 0.48 - 12) / 332, (h * 0.52 - 64) / 332)
+  const fit = phone ? 1 : Math.min(1, (h * 0.48 - 12) / 305, (h * 0.52 - 64) / 305)
   const s = (1 + z * (ringZoom - 1)) * (fit + (1 - fit) * z)
   const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
   const topIndex = Math.round(rot / ringDeg)
@@ -191,7 +188,7 @@ export default function Home({
   const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + 24 * 3)))
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 220), 1 + 24 * 3)))
+    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + 24 * 3)))
     if (ringSettle.current) clearTimeout(ringSettle.current)
     ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.round(v) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
   })
@@ -205,8 +202,8 @@ export default function Home({
     // How far the finger travelled around the centre
     return (((cx * dy - cy * dx) / Math.max(cx * cx + cy * cy, 3600)) * 57.3) / ringDeg
   }
-  // Where photo i sits: centred on its spoke, standing on the circle (on phones, centred on it).
-  const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${(i * ringDeg).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)${phone ? '' : ' translateY(-50%)'}`
+  // Where photo i sits: centred on the circle, turned to face outwards.
+  const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${(i * ringDeg).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`
   const ringBlank = { width: ringThumb * s, height: ringThumb * s * 1.26, fontSize: ringThumb * s * 0.13 }
   const ringLast = useRef({ x: 0, y: 0 })
   const ringDrag = useDrag({
@@ -216,13 +213,16 @@ export default function Home({
   })
 
   // ---------- Filters (Work table and Stack)
-  const cats = useMemo(() => Array.from(new Set(projects.flatMap((x) => x.categories))), [projects])
+  const cats = useMemo(() => {
+    const used = new Set(projects.flatMap((x) => x.categories))
+    return [...CAT_ORDER.filter((c) => used.has(c)), ...[...used].filter((c) => !CAT_ORDER.includes(c))]
+  }, [projects])
   const [filter, setFilter] = useState('all')
   const inF = (x: Project | null) => filter === 'all' || !!x?.categories.includes(filter)
   const count = (c: string) => (c === 'all' ? projects.length : projects.filter((x) => x.categories.includes(c)).length)
 
   // ---------- Stack
-  const stackAll = useMemo(() => frames(projects, Math.min(Math.max(projects.reduce((n, x) => n + 1 + x.gallery.length, 0), 12), 40)), [projects])
+  const stackAll = useMemo(() => frames(projects, projects.length || 12), [projects])
   const stackVis = stackAll.filter((f) => inF(f.project))
   const [sf, setSf] = useState(Math.floor(stackAll.length / 2))
   const maxS = Math.max(stackVis.length - 1, 0)
@@ -239,7 +239,7 @@ export default function Home({
   })
 
   // ---------- List
-  const [lp, setLp] = useState(0)
+  const [lp, setLp] = useState(Math.floor((projects.length - 1) / 2))
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const maxL = Math.max(projects.length - 1, 0)
   const glp = useGlide(lp, glide(0.14), reduce)
@@ -265,7 +265,8 @@ export default function Home({
   // ---------- Polaroids
   const pols = polaroids.length ? polaroids : []
   const N = pols.length
-  const [pf, setPf] = useState(Math.floor(N / 2))
+  const polRest = Math.floor(N * 0.4)
+  const [pf, setPf] = useState(polRest)
   const [pol, setPol] = useState(-1)
   const gpf = useGlide(pf, glide(0.12), reduce)
   const [polAnim, setPolAnim] = useState(false)
@@ -292,7 +293,7 @@ export default function Home({
     move: (dx) => { if (!polAll) setPf((v) => clamp(v - dx / (245 * polScale), 0, Math.max(N - 1, 0))) },
     end: (vx) => { setTouching(false); if (!polAll) setPf((v) => clamp(Math.round(v - (vx * 180) / (245 * polScale)), 0, Math.max(N - 1, 0))) },
   })
-  const cols = Math.ceil(Math.sqrt(N * 1.6)) || 1
+  const cols = Math.ceil(Math.sqrt(N * 1.25)) || 1
   const rows = Math.ceil(N / cols) || 1
   const gap = Math.min(168, 1100 / cols, (w - 48) / cols, (h - 130) / (rows * 1.06))
   // How far left of centre a pulled-out Polaroid lands, kept inside the stage
@@ -335,7 +336,7 @@ export default function Home({
             <div className="view" onWheel={ringWheel} {...ringDrag}>
               <div className="ring" style={{ top: ringTop, willChange: gp === p && gspin === spin ? 'auto' : 'transform', transform: `translateY(${(ringR * s * z).toFixed(1)}px) rotate(${(-rot).toFixed(2)}deg)` }}>
                 {ringFrames.map((fr, i) => !fr.project ? (
-                  <span key={fr.key} className="ph" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, ...ringBlank, transform: ringSpot(i) }}>{String(i + 1).padStart(2, '0')}</span>
+                  <span key={fr.key} className="ph ring-empty" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, ...ringBlank, transform: ringSpot(i) }} />
                 ) : (
                   <Link
                     key={fr.key}
@@ -348,9 +349,9 @@ export default function Home({
                     style={{ transform: ringSpot(i) }}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, 640)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} decoding="async" draggable={false} style={{ width: ringThumb * s, height: 'auto' }} />
+                      <img src={src(fr.img, 640)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s, height: 'auto' }} />
                     ) : (
-                      <span className="ph" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
+                      <span className="ph ring-shadow" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
                     )}
                   </Link>
                 ))}
@@ -399,7 +400,7 @@ export default function Home({
                     zIndex: 100 - Math.round(a * 2),
                     transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${(-x * 0.58).toFixed(1)}px) skewY(-24deg) scale(${(sx * sc).toFixed(3)}, ${sc.toFixed(3)})`,
                   }
-                  const photo = <Photo img={fr.img} width={190} className="frame-shadow" label={fr.project?.client} />
+                  const photo = <Photo img={fr.img} width={190} className="stack-shadow" label={fr.project?.client} />
                   return fr.project ? (
                     <Link key={fr.key} href={`/work/${fr.project.slug}`} aria-label={`${fr.project.client}, ${fr.project.title}`} onFocus={() => setSf(k)} style={style}>{photo}</Link>
                   ) : (
@@ -409,7 +410,7 @@ export default function Home({
               </div>
               <nav className="filters" aria-label="Filter" onPointerDown={(e) => e.stopPropagation()}>
                 {['all', ...cats].map((c) => (
-                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(0) }}>
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
                     {c === 'all' ? 'all' : c}<sup>{count(c)}</sup>
                   </button>
                 ))}
@@ -426,9 +427,9 @@ export default function Home({
                 {projects.map((x, i) => {
                   const d = i - glp
                   const ad = Math.abs(d)
-                  const y = Math.sign(d) * (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10)
-                  const sc = Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad)
-                  const shade = Math.round(17 + Math.min(ad, 1) * 90)
+                  const y = Math.sign(d) * (phone ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : listStep(LIST_Y, ad, 14))
+                  const sc = phone ? Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad) : listStep(LIST_SIZE, ad) / LIST_SIZE[0]
+                  const shade = Math.round(phone ? 17 + Math.min(ad, 1) * 90 : listStep(LIST_GREY, ad))
                   const style: React.CSSProperties = {
                     position: 'absolute',
                     left: '50%',
@@ -436,7 +437,7 @@ export default function Home({
                     whiteSpace: 'nowrap',
                     fontSize: Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)),
                     color: `rgb(${shade},${shade},${shade})`,
-                    opacity: ad > 5 ? 0 : !phone ? 1 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
+                    opacity: !phone ? 1 : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
                     visibility: narrow && (d < -1.25 || d > 4) ? 'hidden' : undefined,
                     transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
                   }
@@ -461,14 +462,14 @@ export default function Home({
           {mode === 'polaroid' && (
             <div className={`view pol${phone && polAll ? ' pol-all' : ''}`} onWheel={phone && polAll ? undefined : polWheel} {...polDrag}>
               <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
-              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? Math.floor(N / 2) : N + 1); setPol(-1) })}>
+              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? polRest : N + 1); setPol(-1) })}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
               </button>
               {phone && polAll ? (
                 <div className="pol-grid" onPointerDown={(e) => e.stopPropagation()}>
                   {pols.map((item, i) => (
                     <button key={item._id} type="button" aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`} onClick={() => { setPf(i); setPol(i) }} style={{ rotate: `${((i * 37) % 7) - 3}deg` }}>
-                      {item.image ? <Photo img={item.image} sizes="33vw" className="frame-shadow" /> : <span className="pol-blank frame-shadow"><span /></span>}
+                      {item.image ? <Photo img={item.image} sizes="33vw" className="pol-shadow" /> : <span className="pol-blank pol-shadow"><span /></span>}
                     </button>
                   ))}
                 </div>
@@ -491,7 +492,7 @@ export default function Home({
                     zi = 2000 + i
                     op = 1
                   }
-                  if (pol >= 0 && polCentred) op = Math.min(op, 0.15)
+                  if (pol >= 0) op = Math.min(op, polCentred ? 0.15 : 0.9)
                   if (pol === i) {
                     tf = polCentred
                       ? `translate(-50%, -50%) translate3d(0, -20px, 200px) scale(${polZoom.toFixed(3)})`
@@ -510,9 +511,9 @@ export default function Home({
                       style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
                     >
                       {item.image ? (
-                        <Photo img={item.image} width={150} zoom={1.8} className="frame-shadow" />
+                        <Photo img={item.image} width={150} zoom={1.8} className="pol-shadow" />
                       ) : (
-                        <span className="pol-blank frame-shadow" style={{ display: 'block' }}><span /></span>
+                        <span className="pol-blank pol-shadow" style={{ display: 'block' }}><span /></span>
                       )}
                     </button>
                   )
@@ -546,7 +547,7 @@ export default function Home({
                   </thead>
                   <tbody>
                     {projects.map((x, i) => inF(x) && (
-                      <tr key={x._id} onMouseEnter={() => { if (!phone) setWh(x._id) }} onClick={() => { if (phone) router.push(`/work/${x.slug}`) }} style={{ color: !wh || wh === x._id ? 'var(--ink)' : 'var(--muted)' }}>
+                      <tr key={x._id} onMouseEnter={() => { if (!phone) setWh(x._id) }} onClick={() => { if (phone) router.push(`/work/${x.slug}`) }} style={{ color: !wh || wh === x._id ? 'var(--ink)' : '#9a9a9a' }}>
                         <td>P{String(i + 1).padStart(2, '0')}</td>
                         <td>{x.client}</td>
                         <td><Link href={`/work/${x.slug}`} onFocus={() => setWh(x._id)} style={{ textDecoration: 'underline' }}>{x.title}</Link></td>
@@ -559,9 +560,11 @@ export default function Home({
                 {wh && (() => {
                   const x = projects.find((y) => y._id === wh)
                   const imgs = x ? ([x.cover, ...x.gallery].filter(Boolean) as Img[]).slice(0, 4) : []
-                  return x && imgs.length ? (
+                  return x ? (
                     <Link href={`/work/${x.slug}`} className="strip" aria-label={`Open ${x.client}`}>
-                      {imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)}
+                      {imgs.length
+                        ? imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)
+                        : [1, 2, 3, 4].map((k) => <span key={k} className="ph">{x.client} {k}</span>)}
                     </Link>
                   ) : null
                 })()}

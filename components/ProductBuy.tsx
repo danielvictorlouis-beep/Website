@@ -17,7 +17,7 @@ export default function ProductBuy({ sizes, status, buyUrl }: { sizes: string[];
       {live ? (
         <a className="buy" href={buyUrl} target="_blank" rel="noreferrer">Buy{size ? ` · ${size}` : ''}</a>
       ) : (
-        <span className="buy" aria-disabled="true">{status === 'Sold out' ? 'Sold out' : 'Coming soon'}</span>
+        <span className="buy" aria-disabled="true">{status === 'Sold out' ? 'Sold out' : 'Add to bag · Coming soon'}</span>
       )}
     </>
   )

@@ -6,7 +6,8 @@ import Photo from './Photo'
 
 // Photos at their own proportions; clicking one opens the original file, full size.
 // Swipe or use the arrow keys to move between them.
-export default function Gallery({ images, label }: { images: Img[]; label: string }) {
+// Projects run in two columns, left to right. Products (lead) show one large photo with the rest in threes below.
+export default function Gallery({ images, label, lead }: { images: Img[]; label: string; lead?: boolean }) {
   const [open, setOpen] = useState<number | null>(null)
   const [at, setAt] = useState(0)
   const strip = useRef<HTMLDivElement | null>(null)
@@ -35,23 +36,25 @@ export default function Gallery({ images, label }: { images: Img[]; label: strin
 
   if (!images.length) {
     return (
-      <div className="gallery">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} style={{ marginBottom: 10 }}><Photo img={null} label={`${label} ${String(i).padStart(2, '0')}`} style={{ borderRadius: 14 }} /></div>
+      <Layout
+        lead={lead}
+        items={[1, 2, 3, 4].map((n, i) => (
+          <Photo key={n} img={null} label={`${label} ${String(n).padStart(2, '0')}`} style={{ order: i, aspectRatio: lead ? (i ? '1' : '4 / 5') : '5 / 6' }} />
         ))}
-      </div>
+      />
     )
   }
 
   return (
     <>
-      <div className="gallery">
-        {images.map((im, i) => (
-          <button key={i} type="button" onClick={() => { setAt(i); setOpen(i) }} aria-label={`View image ${i + 1} full size`}>
-            <Photo img={im} sizes="(max-width: 900px) 100vw, 28vw" priority={i < 2} />
+      <Layout
+        lead={lead}
+        items={images.map((im, i) => (
+          <button key={i} type="button" style={{ order: i }} onClick={() => { setAt(i); setOpen(i) }} aria-label={`View image ${i + 1} full size`}>
+            <Photo img={im} sizes={lead ? (i ? '(max-width: 900px) 33vw, 17vw' : '(max-width: 900px) 100vw, 50vw') : '(max-width: 900px) 100vw, 28vw'} priority={i < 2} />
           </button>
         ))}
-      </div>
+      />
       {open !== null && (
         <dialog ref={dialog} className="lightbox" aria-label={`${label}, full size`} onClose={() => setOpen(null)}>
           <div className="lightbox-strip" ref={strip} tabIndex={-1} onClick={() => dialog.current?.close()} onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
@@ -68,5 +71,14 @@ export default function Gallery({ images, label }: { images: Img[]; label: strin
         </dialog>
       )}
     </>
+  )
+}
+
+function Layout({ items, lead }: { items: React.ReactNode[]; lead?: boolean }) {
+  if (lead) return <div className="gallery lead">{items}</div>
+  return (
+    <div className="gallery">
+      {[0, 1].map((side) => <div key={side} className="gallery-col">{items.filter((_, i) => i % 2 === side)}</div>)}
+    </div>
   )
 }
