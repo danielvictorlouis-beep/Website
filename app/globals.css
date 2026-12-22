@@ -110,7 +110,9 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
 /* Polaroids */
 .pol{background:#f7f7f7;perspective:1000px;perspective-origin:50% 42%}
 .pol-space{position:absolute;left:50%;top:48%;width:0;height:0;transform-style:preserve-3d}
-.pol-space button{position:absolute;left:0;top:0;padding:0;border:0;background:none;will-change:transform,opacity}
+.pol-space button{position:absolute;left:0;top:0;width:150px;padding:0;border:0;background:none;transform-style:preserve-3d;will-change:transform}
+.pol-face{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(calc(1 / var(--sharp,1)));box-shadow:0 calc(1px * var(--sharp,1)) calc(4px * var(--sharp,1)) rgba(0,0,0,.14);will-change:transform,opacity}
+.pol-space img{width:calc(150px * var(--sharp,1))}
 .pol-blank{width:150px;padding:8px 8px 30px;background:#fff}
 .pol-blank span{display:block;width:134px;height:134px;background:#1e1e1c}
 .pol-cap{position:absolute;margin:0;transform:translateX(-50%);font-size:22px;letter-spacing:.02em;transition:opacity .4s}

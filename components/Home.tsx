@@ -12,6 +12,7 @@ import { ringLayout, ringShape } from '@/lib/ring'
 import Bars from './Bars'
 import { FadeLink, plainClick } from './PageFade'
 import Photo from './Photo'
+import Polaroids from './Polaroids'
 
 type Mode = 'ring' | 'stack' | 'list' | 'polaroid'
 const MODES: Mode[] = ['ring', 'stack', 'list', 'polaroid']
@@ -107,28 +108,6 @@ function useGlide(target: number, k = 0.14, instant = false, pace?: { current: n
   }, [target, instant, pace])
   useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
   return v
-}
-
-// Collects wheel movement and applies it once per screen refresh, so a fast
-// trackpad doesn't trigger dozens of redraws a second.
-// `sideways` lets a left or right swipe count as well as up and down.
-const wheelMove = (e: React.WheelEvent) => (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY)
-function useFrameWheel(apply: (dy: number) => void, sideways = false) {
-  const pending = useRef(0)
-  const raf = useRef<number | null>(null)
-  const fn = useRef(apply)
-  fn.current = apply
-  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
-  return (e: React.WheelEvent) => {
-    pending.current += sideways ? wheelMove(e) : e.deltaY
-    if (raf.current) return
-    raf.current = requestAnimationFrame(() => {
-      raf.current = null
-      const dy = pending.current
-      pending.current = 0
-      if (dy) fn.current(dy)
-    })
-  }
 }
 
 // Moves one place per flick, however hard it is (for the Ring, Stack and List). Each move takes `ms`, and
@@ -509,43 +488,6 @@ export default function Home({
   }, [mode, covered, listLoops, maxL]) // eslint-disable-line react-hooks/exhaustive-deps
   const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, listMax))
 
-  // ---------- Polaroids
-  const pols = polaroids.length ? polaroids : []
-  const N = pols.length
-  const polRest = Math.floor(N * 0.4)
-  const [pf, setPf] = useState(polRest)
-  const [pol, setPol] = useState(-1)
-  const gpf = useGlide(pf, glide(0.12), reduce)
-  const [polAnim, setPolAnim] = useState(false)
-  const polToggle = (fn: () => void) => { setPolAnim(true); fn(); setTimeout(() => setPolAnim(false), 650) }
-  const polWheel = useFrameWheel((dy) => {
-    setPf((v) => {
-      const nv = Math.max(-3, Math.min(v + dy / 160, N + 1))
-      const end = (x: number) => x >= Math.max(N - 0.5, 1) || x <= -1.5
-      if (end(nv) !== end(v)) { setPolAnim(true); setTimeout(() => setPolAnim(false), 650) }
-      return nv
-    })
-    setPol(-1)
-  }, true)
-  const endHi = Math.max(N - 0.5, 1)
-  const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
-  const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : polAll ? 1 : clamp(Math.min(w / 950, h / 560), 1, 1.6)
-  const polTop = sideways ? '38%' : '48%'
-  const polCentred = w < 1100 // no room to park an open Polaroid at the side
-  const polOpen = pol >= 0 ? pols[pol] : undefined
-  const polTall = 150 / ratio(polOpen?.image, polOpen?.image ? 0.8 : 150 / 172)
-  const polZoom = polCentred ? clamp(Math.min((w * 0.82) / (188 * polScale), (h * (sideways ? 0.42 : 0.5)) / (polTall * 1.25 * polScale)), 0.6, 1.8) : 1.45
-  const polDrag = useDrag({
-    start: () => { if (!polAll) { setTouching(true); setPol(-1); setPolAnim(false) } },
-    move: (dx) => { if (!polAll) setPf((v) => clamp(v - dx / (245 * polScale), 0, Math.max(N - 1, 0))) },
-    end: (vx) => { setTouching(false); if (!polAll) setPf((v) => clamp(Math.round(v - (vx * 180) / (245 * polScale)), 0, Math.max(N - 1, 0))) },
-  })
-  const cols = Math.ceil(Math.sqrt(N * 1.25)) || 1
-  const rows = Math.ceil(N / cols) || 1
-  const gap = Math.min(260, (w - 48) / cols, (h - 130) / (rows * 1.06))
-  // How far left of centre a pulled-out Polaroid lands, kept inside the stage
-  const pulled = Math.max(0, Math.min(525, w / 2 - 24 - 136 * polScale))
-
   // ---------- Work table hover
   const [wh, setWh] = useState<string | null>(null)
 
@@ -741,72 +683,7 @@ export default function Home({
 
           {/* POLAROIDS */}
           {(mode === 'polaroid' || was === 'polaroid') && (
-            <div className={`${viewClass('polaroid')} pol${phone && polAll ? ' pol-all' : ''}`} inert={mode !== 'polaroid'} onWheel={phone && polAll ? undefined : polWheel} {...polDrag}>
-              <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
-              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? polRest : N + 1); setPol(-1) })}>
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
-              </button>
-              {phone && polAll ? (
-                <div className="pol-grid" onPointerDown={(e) => e.stopPropagation()}>
-                  {pols.map((item, i) => (
-                    <button key={item._id} type="button" aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`} onClick={() => { setPf(i); setPol(i) }} style={{ rotate: `${((i * 37) % 7) - 3}deg` }}>
-                      {item.image ? <Photo img={item.image} sizes="33vw" className="pol-shadow" /> : <span className="pol-blank pol-shadow"><span /></span>}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-              <div className="pol-space" style={{ top: polTop, transform: `scale(${polScale.toFixed(3)})`, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)' }}>
-                {pols.map((item, i) => {
-                  const t = i - gpf
-                  const th = t * 0.2
-                  const R = 950
-                  const x = R * Math.sin(th)
-                  // Behind an open Polaroid in the centre, the rest step back so none shows through it
-                  const zz = R * Math.cos(th) - R * 0.72 - (pol >= 0 && polCentred ? 150 : 0)
-                  const y = -t * 30 + 60 * Math.sin(t * 0.35)
-                  let tf = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, ${zz.toFixed(1)}px) rotateY(${(th * 57.3).toFixed(1)}deg)`
-                  let zi = Math.round(2000 + zz)
-                  let op = Math.abs(th) > 2.5 ? 0 : 1
-                  if (polAll) {
-                    const c = i % cols
-                    const r = Math.floor(i / cols)
-                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${(gap / 195).toFixed(2)})`
-                    zi = 2000 + i
-                    op = 1
-                  }
-                  if (pol >= 0) op = Math.min(op, polCentred ? 0.15 : 0.9)
-                  if (pol === i) {
-                    tf = polCentred
-                      ? `translate(-50%, -50%) translate3d(0, -20px, 200px) scale(${polZoom.toFixed(3)})`
-                      : `translate(-50%, -50%) translate3d(${((-pulled * 0.7) / polScale).toFixed(1)}px, -18px, 300px) scale(1.27)`
-                    zi = 3000
-                    op = 1
-                  }
-                  return (
-                    <button
-                      key={item._id}
-                      type="button"
-                      aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`}
-                      aria-pressed={pol === i}
-                      onClick={() => polToggle(() => { setPol(pol === i ? -1 : i); if (polCentred) setPf(i) })}
-                      onFocus={(e) => { if (!polAll && e.currentTarget.matches(':focus-visible')) { setPf(i); setPol(-1) } }}
-                      style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
-                    >
-                      {item.image ? (
-                        <Photo img={item.image} width={150} zoom={3} className="pol-shadow" />
-                      ) : (
-                        <span className="pol-blank pol-shadow" style={{ display: 'block' }}><span /></span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-              )}
-              {pol >= 0 && pols[pol]?.caption && (
-                <p className="pol-cap" style={polCentred ? { left: '50%', top: `calc(${polTop} + ${(((polTall / 2) * polZoom - 20) * 1.25 * polScale + (sideways ? 18 : 30)).toFixed(0)}px)` } : { left: `calc(50% - ${pulled}px)`, top: `calc(48% + ${((polTall * 0.907 - 26) * polScale + h * 0.026 + 24).toFixed(0)}px)` }}>{pols[pol].caption}</p>
-              )}
-              {!N && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add Polaroids in the dashboard.</p>}
-            </div>
+            <Polaroids items={polaroids} w={w} h={h} ready={ready} phone={phone} sideways={sideways} reduce={reduce} active={mode === 'polaroid'} className={viewClass('polaroid')} />
           )}
 
           </div>
