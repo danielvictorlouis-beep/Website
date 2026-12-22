@@ -29,6 +29,8 @@ let introPlayed = false
 const LINGER = 2500 // how long the Ring and Stack hold still after someone moves them
 const RING_MS = 800 // one photo's move in the Ring, however hard the scroll
 const RING_REST = 300 // pause on each photo while someone keeps scrolling
+const LIST_MS = 450 // one name's move in the List
+const LIST_REST = 60
 const SWAP = 350 // crossfade between views
 
 function useReducedMotion() {
@@ -141,6 +143,41 @@ function useStepper() {
   }
 }
 
+// Moves one place per flick, however hard it is (for the Ring and List). Each move takes `ms`, and
+// there is a pause of `rest` on each place while someone keeps scrolling.
+function useFlickSteps(go: (dir: number) => void, ms: number, rest: number) {
+  const [read] = useState(flickReader)
+  const busy = useRef(0) // when the current move ends
+  const next = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fn = useRef(go)
+  fn.current = go
+  const [steps] = useState(() => {
+    const stop = () => {
+      if (next.current) clearTimeout(next.current)
+      next.current = null
+    }
+    const step = (dir: number) => {
+      next.current = null
+      busy.current = performance.now() + ms
+      fn.current(dir)
+    }
+    const wheel = (e: React.WheelEvent, ignore = false) => {
+      const { dir, held } = read(e.deltaX, e.deltaY, e.timeStamp)
+      if (ignore) return
+      const wait = busy.current - performance.now()
+      if (dir) {
+        stop()
+        // A second flick during a move waits for it to finish
+        if (wait > 0) next.current = setTimeout(() => step(dir), wait)
+        else step(dir)
+      } else if (held && wait < -rest && !next.current) step(held)
+    }
+    return { stop, wheel }
+  })
+  useEffect(() => steps.stop, [steps])
+  return steps
+}
+
 export default function Home({
   settings,
   projects,
@@ -246,34 +283,19 @@ export default function Home({
   }
   // p is the zoom (0 whole circle, 1 close up) and spin the turn, counted in photos and free to go either way.
   // Each flick moves exactly one photo at a steady pace. The first one also zooms in.
-  const [readFlick] = useState(flickReader)
-  const ringBusy = useRef(0) // when the current move ends
-  const ringNext = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function ringStill() {
-    if (ringNext.current) clearTimeout(ringNext.current)
-    ringNext.current = null
-  }
-  const ringStep = (dir: number) => {
+  const ringFlick = useFlickSteps((dir) => {
     touched()
-    ringBusy.current = performance.now() + RING_MS
     ringPace.current = RING_MS
     setP(1)
     // The circle may have drifted between two photos, so go to the next one that is a real move away
     setSpin((v) => (dir > 0 ? Math.floor(v + 0.15) + 1 : Math.ceil(v - 0.15) - 1))
-  }
+  }, RING_MS, RING_REST)
+  const ringStill = ringFlick.stop
   const ringWheel = (e: React.WheelEvent) => {
-    const { dir, held } = readFlick(e.deltaX, e.deltaY, e.timeStamp)
-    if (intro || leave) return
-    touched()
-    const wait = ringBusy.current - performance.now()
-    if (dir) {
-      ringStill()
-      // A second flick during a move waits for it to finish
-      if (wait > 0) ringNext.current = setTimeout(() => { ringNext.current = null; ringStep(dir) }, wait)
-      else ringStep(dir)
-    } else if (held && wait < -RING_REST && !ringNext.current) ringStep(held)
+    if (!intro && !leave) touched()
+    ringFlick.wheel(e, intro || !!leave)
   }
-  useEffect(() => ringStill, [mode, workOpen, aboutOpen])
+  useEffect(() => ringStill, [mode, workOpen, aboutOpen, ringStill])
   // Escape goes back to the whole circle
   useEffect(() => {
     if (mode !== 'ring' || !p || sideways || workOpen || aboutOpen) return
@@ -447,24 +469,24 @@ export default function Home({
 
   // ---------- List
   const [lp, setLp] = useState(Math.floor((projects.length - 1) / 2))
-  const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const maxL = Math.max(projects.length - 1, 0)
-  const glp = useGlide(lp, glide(0.14), reduce)
+  const listPace = useRef(0) // set while the names move one at a time; 0 lets them follow a finger
+  const glp = useGlide(lp, glide(0.14), reduce, listPace)
   // The names turn like a drum and never end, unless there are too few to go round
   const listN = projects.length
   const listLoops = listN >= 9
   const inList = (v: number, slack = 0) => (listLoops ? v : clamp(v, -slack, maxL + slack))
   const picked = listLoops ? wrap(Math.round(lp), listN) : clamp(Math.round(lp), 0, maxL)
   const current = projects[picked]
-  const listWheelFrame = useFrameWheel((dy) => listWheel(dy))
-  function listWheel(dy: number) {
-    setLp((v) => inList(v + dy / 260, 0.4))
-    if (settle.current) clearTimeout(settle.current)
-    settle.current = setTimeout(() => setLp((v) => inList(Math.round(v))), 160)
+  const listStep = (dir: number) => {
+    listPace.current = LIST_MS
+    setLp((v) => inList(Math.round(v) + dir))
   }
+  const listFlick = useFlickSteps(listStep, LIST_MS, LIST_REST)
+  useEffect(() => listFlick.stop, [mode, workOpen, aboutOpen, listFlick])
 
   const listDrag = useDrag({
-    start: () => { setTouching(true); if (settle.current) clearTimeout(settle.current) },
+    start: () => { listFlick.stop(); listPace.current = 0; setTouching(true) },
     move: (_dx, dy) => setLp((v) => inList(v - dy / 50, 0.4)),
     end: (_vx, vy) => { setTouching(false); setLp((v) => inList(Math.round(v - (vy * 160) / 50))) },
   })
@@ -483,11 +505,12 @@ export default function Home({
       const dir = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
       if (!dir || e.metaKey || e.ctrlKey || e.altKey) return
       e.preventDefault()
-      setLp((v) => (listLoops ? Math.round(v) + dir : clamp(Math.round(v) + dir, 0, maxL)))
+      listFlick.stop()
+      listStep(dir)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [mode, covered, listLoops, maxL])
+  }, [mode, covered, listLoops, maxL]) // eslint-disable-line react-hooks/exhaustive-deps
   const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, listMax))
 
   // ---------- Polaroids
@@ -680,9 +703,9 @@ export default function Home({
             </div>
           )}
 
-          {/* LIST: names glide continuously with the scroll, then settle on the nearest one */}
+          {/* LIST: each flick turns the names by one */}
           {(mode === 'list' || was === 'list') && (
-            <div className={viewClass('list')} inert={mode !== 'list'} onWheel={listWheelFrame} {...listDrag} style={{ padding: 24 }}>
+            <div className={viewClass('list')} inert={mode !== 'list'} onWheel={(e) => listFlick.wheel(e)} {...listDrag} style={{ padding: 24 }}>
               <h2 className="label">Selected work</h2>
               {!projects.length && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add projects in the dashboard and they’ll appear here.</p>}
               <div className="list-names" aria-label="Projects" style={{ top: listTop, perspective: sideways ? undefined : 900 }}>
@@ -706,7 +729,7 @@ export default function Home({
                   return i === picked ? (
                     <FadeLink key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</FadeLink>
                   ) : (
-                    <button key={x._id} type="button" onClick={() => setLp((v) => (listLoops ? near(i, Math.round(v), listN) : i))} style={style}>{x.client}</button>
+                    <button key={x._id} type="button" onClick={() => { listFlick.stop(); listPace.current = 0; setLp((v) => (listLoops ? near(i, Math.round(v), listN) : i)) }} style={style}>{x.client}</button>
                   )
                 })}
               </div>

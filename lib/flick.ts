@@ -4,6 +4,7 @@
 const START = 16 // px moved before it counts as a flick
 const PAUSE = 200 // ms without movement that ends one
 const SMOOTH = 100 // ms over which speed is averaged
+const HOLD = 900 // ms at full speed before it counts as scrolling on; a single flick has slowed down by then
 const LIVELY = 0.25 // px/ms; slower than this is only the tail of a flick
 
 export type Flick = { dir: 1 | -1 | 0; held: 1 | -1 | 0 }
@@ -20,11 +21,13 @@ export function flickReader() {
   let speed = 0
   let peak = 0
   let low = 0
+  let since = 0 // when this flick began
 
   const begin = () => {
     counted = true
     other = 0
     peak = low = speed
+    since = at
   }
 
   return (dx: number, dy: number, time: number): Flick => {
@@ -67,6 +70,6 @@ export function flickReader() {
       begin()
       return { dir, held: 0 }
     }
-    return { dir: 0, held: speed > peak * 0.6 && speed > LIVELY ? dir : 0 }
+    return { dir: 0, held: at - since > HOLD && speed > peak * 0.6 && speed > LIVELY ? dir : 0 }
   }
 }
