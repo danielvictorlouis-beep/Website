@@ -7,6 +7,7 @@ import type { Polaroid, Project, Settings, Img } from '@/lib/data'
 import { src, ratio } from '@/lib/img'
 import { ABOUT_COVERS, NARROW, PHONE, useDrag, useMedia, useSize } from '@/lib/touch'
 import { INTRO_END, LEAVE_END, LEAVE_FADE, SPREAD, clamp01, ease, half, introStage, mix, near, usePresence, wrap } from '@/lib/motion'
+import { ringLayout, ringShape } from '@/lib/ring'
 import Bars from './Bars'
 import { FadeLink, plainClick } from './PageFade'
 import Photo from './Photo'
@@ -81,14 +82,16 @@ function useGlide(target: number, k = 0.14, instant = false) {
 
 // Collects wheel movement and applies it once per screen refresh, so a fast
 // trackpad doesn't trigger dozens of redraws a second.
-function useFrameWheel(apply: (dy: number) => void) {
+// `sideways` lets a left or right swipe count as well as up and down.
+const wheelMove = (e: React.WheelEvent) => (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY)
+function useFrameWheel(apply: (dy: number) => void, sideways = false) {
   const pending = useRef(0)
   const raf = useRef<number | null>(null)
   const fn = useRef(apply)
   fn.current = apply
   useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
   return (e: React.WheelEvent) => {
-    pending.current += e.deltaY
+    pending.current += sideways ? wheelMove(e) : e.deltaY
     if (raf.current) return
     raf.current = requestAnimationFrame(() => {
       raf.current = null
@@ -104,7 +107,7 @@ function useStepper() {
   const acc = useRef(0)
   const last = useRef(0)
   return (e: React.WheelEvent, fn: (dir: number) => void) => {
-    acc.current += e.deltaY
+    acc.current += wheelMove(e)
     const now = Date.now()
     if (Math.abs(acc.current) < 40 || now - last.current < 120) return
     last.current = now
@@ -182,10 +185,15 @@ export default function Home({
   const ringFrames = useMemo(() => frames(projects, ringN), [projects, ringN])
   const ringH = phone ? h - 66 : h
   const ringRoom = phone ? Math.min(w, ringH) / 2 - 8 : Math.min(w / 2 - 48, h * 0.48 - 12, h * 0.52 - 64)
-  const ringR = Math.max(40, ringRoom / 1.27)
-  const ringThumb = (ringR * 4.76) / ringN
+  const ringRatios = useMemo(() => ringFrames.map((fr) => (fr.project && fr.img ? ratio(fr.img) : 1 / 1.26)), [ringFrames])
+  const layout = useMemo(() => ringLayout(ringRatios), [ringRatios])
+  const ringR = Math.max(40, ringRoom / layout.reach)
+  const ringThumb = ringR * layout.size // side of a square photo; other shapes cover the same area
+  const ringAngle = (i: number) => layout.angles[wrap(i, ringN)] + Math.floor(i / ringN) * 360
+  // How far the circle has turned when it is v photos round
+  const ringTurned = (v: number) => mix(ringAngle(Math.floor(v)), ringAngle(Math.floor(v) + 1), v - Math.floor(v))
   const ringTop = phone ? `${ringH / 2}px` : '48%'
-  const ringZoom = Math.max(1.5, (phone ? Math.min(w * 0.6, (ringH - 120) / 1.5) : Math.min(w * 0.26, (h - 300) / 1.5)) / ringThumb)
+  const ringZoom = Math.max(1.5, (phone ? Math.min(w * 0.6, (ringH - 120) / 1.8) : Math.min(w * 0.28, (h - 300) / 1.3)) / ringThumb)
   const [spin, setSpin] = useState(0)
   const [spun, setSpun] = useState(false)
   // A sideways phone is too short for the whole circle, so it opens on the top of the arc.
@@ -194,32 +202,61 @@ export default function Home({
   // The opening: t runs from 0 to INTRO_END. Scrolling and dragging start working once it has finished.
   const [t, setT] = useState(() => (introPlayed || mode !== 'ring' || initialPanel ? INTRO_END : 0))
   const intro = t < INTRO_END
-  const gspin = useGlide(intro ? 0 : spin, glide(0.12), reduce)
+  const gspin = useGlide(intro ? 0 : spin, glide(0.08), reduce)
   const [hov, setHov] = useState<Project | null>(null)
   const gp = useGlide(intro ? 0 : p, 0.08, reduce)
-  const z = Math.min(gp, 1)
+  const z = gp
   const s = 1 + z * (ringZoom - 1)
-  const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
-  const topIndex = Math.round(rot / ringDeg)
+  const rot = ringTurned(gspin)
+  const topIndex = Math.round(gspin)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
-  const clampP = (v: number) => { if (intro) return; touched(); setP(Math.max(0, Math.min(v, 1 + ringN * 3))) }
+  const zoomIn = () => { if (intro) return; touched(); setP(1); setSpin((v) => Math.round(v) + (p > 0 ? 1 : 0)) }
+  const zoomOut = () => { if (intro) return; touched(); setP(0) }
   // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
   const ringWidth = (i: number) => {
     const away = (((i - topIndex) % ringN) + ringN) % ringN
     return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
   }
-  const ringDir = useRef(0)
+  // p is the zoom (0 whole circle, 1 close up) and spin the turn, counted in photos and free to go either way.
+  // The first scroll does both at once, in whichever direction it goes.
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const ringWheel = useFrameWheel((dy) => {
-    if (intro) return
+  const spinNow = useRef(0)
+  spinNow.current = spin
+  const ringRaw = useRef({ at: 0, spin: 0 }) // where the scroll itself got to, before it settled on a photo
+  const ringWheel = useFrameWheel((move) => {
+    if (intro || leave) return
     touched()
     // A Mac mouse or trackpad keeps sending large movements after a flick, so each one is limited
-    dy = clamp(dy, -80, 80)
-    ringDir.current = Math.sign(dy)
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 800 : dy / 450), 1 + ringN * 3)))
+    const d = clamp(move, -80, 80)
+    setP((v) => Math.min(v + Math.abs(d) / 800, 1))
+    // A brief pause within one flick must not count as two
+    const now = performance.now()
+    const to = (now - ringRaw.current.at < 300 ? ringRaw.current.spin : spinNow.current) + d / 450
+    ringRaw.current = { at: now, spin: to }
+    setSpin(to)
     if (ringSettle.current) clearTimeout(ringSettle.current)
-    ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.max(1, ringDir.current > 0 ? Math.ceil(v - 0.15) : Math.floor(v + 0.15)) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
-  })
+    ringSettle.current = setTimeout(() => {
+      setP((v) => (v > 0.08 ? 1 : 0))
+      // Finish on a photo, in the direction of the scroll
+      setSpin(d > 0 ? Math.ceil(to - 0.15) : Math.floor(to + 0.15))
+    }, 220)
+  }, true)
+  useEffect(() => () => { if (ringSettle.current) clearTimeout(ringSettle.current) }, [])
+  // Escape goes back to the whole circle
+  useEffect(() => {
+    if (mode !== 'ring' || !p || sideways || workOpen || aboutOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setP(0) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [mode, p, sideways, workOpen, aboutOpen])
+  // Keep a sideways swipe from also going back a page in the browser
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const hold = (e: WheelEvent) => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) e.preventDefault() }
+    el.addEventListener('wheel', hold, { passive: false })
+    return () => el.removeEventListener('wheel', hold)
+  }, [stageRef])
 
   const ringTurn = (dx: number, dy: number, at: { x: number; y: number }) => {
     const box = stageRef.current?.getBoundingClientRect()
@@ -231,8 +268,9 @@ export default function Home({
     return (((cx * dy - cy * dx) / Math.max(cx * cx + cy * cy, 3600)) * 57.3) / ringDeg
   }
   // Where photo i sits: centred on the circle, turned to face outwards.
-  const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${(i * ringDeg).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`
-  const ringBlank = { width: ringThumb * s, height: ringThumb * s * 1.26, fontSize: ringThumb * s * 0.13 }
+  const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${ringAngle(i).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`
+  const blank = ringShape(1 / 1.26)
+  const ringBlank = { width: ringThumb * s * blank.w, height: ringThumb * s * blank.h, fontSize: ringThumb * s * 0.13 }
   const ringLast = useRef({ x: 0, y: 0 })
   const ringDrag = useDrag({
     start: () => { if (!intro) { setTouching(true); setSpun(true) } },
@@ -298,20 +336,20 @@ export default function Home({
   const ringStyle = (i: number): React.CSSProperties => {
     if (intro) {
       const { circle } = introStage(t)
-      const a = (i * ringDeg * Math.PI) / 180
+      const a = (ringAngle(i) * Math.PI) / 180
       const step = (w * 0.94) / ringN
       const x = mix((i - (ringN - 1) / 2) * step, ringR * Math.sin(a), circle)
       const y = mix(0, -ringR * Math.cos(a), circle)
       return {
-        transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(half(i * ringDeg) * circle).toFixed(2)}deg) scale(${mix(Math.min(1, (step - 6) / ringThumb), 1, circle).toFixed(3)})`,
+        transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(half(ringAngle(i)) * circle).toFixed(2)}deg) scale(${mix(Math.min(1, (step - 6) / (ringThumb * ringShape(Math.max(...ringRatios)).w)), 1, circle).toFixed(3)})`,
         opacity: clamp01((t - i * 40) / 420),
       }
     }
     if (!leave) return { transform: ringSpot(i) }
-    if (i === leave.i) return { transform: `${ringSpot(i)} rotate(${(-half(i * ringDeg - rot) * spread).toFixed(2)}deg)`, opacity: 1 - chosenFade, zIndex: 2 }
+    if (i === leave.i) return { transform: `${ringSpot(i)} rotate(${(-half(ringAngle(i) - rot) * spread).toFixed(2)}deg)`, opacity: 1 - chosenFade, zIndex: 2 }
     const d = wrap(i - leave.i + ringN / 2, ringN) - ringN / 2
     const away = Math.sign(d) * (9 + Math.min(Math.abs(d), 4) * 2.3) * spread
-    return { transform: `translate(-50%, -50%) rotate(${(i * ringDeg + away).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`, opacity: 1 - spread }
+    return { transform: `translate(-50%, -50%) rotate(${(ringAngle(i) + away).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`, opacity: 1 - spread }
   }
 
   // ---------- Filters (Work table and Stack)
@@ -357,16 +395,14 @@ export default function Home({
       const dt = Math.min(now - last, 50)
       last = now
       if (now > quiet.current) {
-        if (mode === 'ring') setSpin((v) => v - (dt * 0.00344) / ringDeg)
+        if (mode === 'ring') setSpin((v) => v - (dt * 0.00344) / (ringTurned(Math.floor(v) + 1) - ringTurned(Math.floor(v))))
         else setSf((v) => v + dt * 0.00055)
       }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [drifting, mode, ringDeg])
-  // Zooming in brings the nearest photo to the top
-  useEffect(() => { if (p > 0) setSpin(Math.round) }, [p > 0]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [drifting, mode, layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- List
   const [lp, setLp] = useState(Math.floor((projects.length - 1) / 2))
@@ -391,15 +427,14 @@ export default function Home({
     move: (_dx, dy) => setLp((v) => inList(v - dy / 50, 0.4)),
     end: (_vx, vy) => { setTouching(false); setLp((v) => inList(Math.round(v - (vy * 160) / 50))) },
   })
-  // On phones the preview sits above the names, sized to the room that is left.
-  const listTop = narrow ? h * 0.7 : sideways ? (h - 66) / 2 : h / 2
-  const listRoom = narrow ? listTop - 175 : h - 130
-  // Beside the names, the preview takes the space the longest name leaves free.
-  const listFont = phone ? 44 : Math.min(clamp(w * 0.054, 36, 84), h * 0.11)
+  // Names at the top and the photo at the bottom. A sideways phone is too short for that, so there they sit side by side.
+  const listFont = sideways ? 44 : narrow ? 38 : Math.min(clamp(w * 0.054, 36, 84), h * 0.082)
+  const listReach = listFont * 2.75 // from the middle name to the edge of the last one that shows
+  const listTop = sideways ? (h - 66) / 2 : (narrow ? 44 : 20) + listReach
+  const listFoot = narrow ? 66 : 62 // room for the view switch
   const listLongest = Math.max(0, ...projects.map((x) => x.client.length)) * listFont * 0.72
-  const listMax = narrow ? w - 32 : sideways ? clamp(w / 2 - 48 - listLongest / 2, 190, 420) : clamp(w - 88 - listLongest, 190, 420)
-  // Big names move left of centre when the photo needs the room
-  const listX = phone ? w / 2 : Math.min(w / 2, w - 64 - listMax - listLongest / 2)
+  const listRoom = sideways ? h - 130 : h - listTop - listReach - listFoot - 64
+  const listMax = sideways ? clamp(w / 2 - 48 - listLongest / 2, 190, 420) : Math.min(w - 32, 720)
   // Arrow keys turn the names
   useEffect(() => {
     if (mode !== 'list' || covered) return
@@ -431,7 +466,7 @@ export default function Home({
       return nv
     })
     setPol(-1)
-  })
+  }, true)
   const endHi = Math.max(N - 0.5, 1)
   const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
   const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : polAll ? 1 : clamp(Math.min(w / 950, h / 560), 1, 1.6)
@@ -455,6 +490,7 @@ export default function Home({
   const [wh, setWh] = useState<string | null>(null)
 
   const switchTo = (m: Mode) => {
+    if (m === 'ring' && mode === 'ring' && !workOpen && !sideways) setP(0) // Ring again: back to the whole circle
     if (m !== mode && !reduce) { setWas(mode); setSwapped(true) }
     setHov(null)
     setStackHov(null)
@@ -522,7 +558,7 @@ export default function Home({
                     style={ringStyle(i)}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, ringWidth(i))} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
+                      <img src={src(fr.img, ringWidth(i))} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * ringShape(ringRatios[i]).w, height: 'auto' }} />
                     ) : (
                       <span className="ph ring-shadow" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
                     )}
@@ -538,16 +574,16 @@ export default function Home({
                 <g className="chev"><path d="M29 14l4-4 4 4" /><path d="M29 19l4-4 4 4" /></g>
               </svg>
               <div className="zoom">
-                <button type="button" aria-label="Zoom out" onClick={() => clampP(p > 1 ? Math.round(p) - 1 : 0)}>
+                <button type="button" aria-label="Zoom out" onClick={() => zoomOut()}>
                   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" /></svg>
                 </button>
-                <button type="button" aria-label="Zoom in and turn" onClick={() => clampP(p < 1 ? 1 : Math.round(p) + 1)}>
+                <button type="button" aria-label="Zoom in and turn" onClick={() => zoomIn()}>
                   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8M6 2v8" stroke="currentColor" strokeWidth="1.4" /></svg>
                 </button>
               </div>
-              <div className="track" aria-hidden="true"><i style={{ top: `${Math.min(gp / 8, 1) * 82}%`, transition: 'none' }} /></div>
+              <div className="track" aria-hidden="true" style={{ opacity: z }}><i style={{ top: `${(wrap(gspin, ringN) / ringN) * 82}%`, transition: 'none' }} /></div>
               {atTop?.project && (
-                <div className="ring-caption" style={{ opacity: z >= 1 && !chosenFade ? 1 : 0 }}>
+                <div className="ring-caption" style={{ opacity: z > 0.98 && !chosenFade ? 1 : 0 }}>
                   <span className="muted">{[atTop.project.client, atTop.project.year].filter(Boolean).join(', ')}</span>
                   <span>{atTop.project.title}.</span>
                 </div>
@@ -608,23 +644,23 @@ export default function Home({
             <div className={viewClass('list')} inert={mode !== 'list'} onWheel={listWheelFrame} {...listDrag} style={{ padding: 24 }}>
               <h2 className="label">Selected work</h2>
               {!projects.length && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add projects in the dashboard and they’ll appear here.</p>}
-              <div className="list-names" aria-label="Projects" style={{ top: listTop, perspective: phone ? undefined : 900 }}>
+              <div className="list-names" aria-label="Projects" style={{ top: listTop, perspective: sideways ? undefined : 900 }}>
                 {projects.map((x, i) => {
                   const d = listLoops ? near(i, glp, listN) - glp : i - glp
                   const ad = Math.abs(d)
-                  const y = Math.sign(d) * (phone ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : Math.sin(Math.min(ad * 0.34, 1.4)) * listFont * 2.96)
-                  const sc = phone ? Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad) : 1 - Math.min(ad, 4) * 0.07
-                  const shade = Math.round(17 + Math.min(ad, 1) * (phone ? 90 : 170))
+                  const y = Math.sign(d) * (sideways ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : Math.sin(Math.min(ad * 0.34, 1.4)) * listFont * 2.96)
+                  const sc = sideways ? Math.max(0.27, 1 - 0.3 * ad) : 1 - Math.min(ad, 4) * 0.07
+                  const shade = Math.round(17 + Math.min(ad, 1) * (sideways ? 90 : 170))
                   const style: React.CSSProperties = {
                     position: 'absolute',
-                    left: listX,
+                    left: '50%',
                     top: 0,
                     whiteSpace: 'nowrap',
-                    fontSize: phone ? Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)) : Math.min(listFont, (w - 88 - listMax) / (x.client.length * 0.72)),
+                    fontSize: Math.min(listFont, (w - 40) / (x.client.length * 0.8)),
                     color: `rgb(${shade},${shade},${shade})`,
-                    opacity: !phone ? clamp01(1 - (ad - 3.2) / 1.2) : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
-                    visibility: (narrow && (d < -1.25 || d > 3.25)) || ad > 5 ? 'hidden' : undefined,
-                    transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px)${phone ? '' : ` rotateX(${(-d * 17).toFixed(1)}deg)`} scale(${sc.toFixed(3)})`,
+                    opacity: sideways ? clamp01(2.5 - 1.5 * ad) : clamp01(1 - (ad - 2.3) / 1.2),
+                    visibility: ad > (sideways ? 1.7 : 3.6) ? 'hidden' : undefined,
+                    transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px)${sideways ? '' : ` rotateX(${(-d * 17).toFixed(1)}deg)`} scale(${sc.toFixed(3)})`,
                   }
                   return i === picked ? (
                     <FadeLink key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</FadeLink>
@@ -634,7 +670,7 @@ export default function Home({
                 })}
               </div>
               {current && (
-                <FadeLink href={`/work/${current.slug}`} className="list-preview" style={narrow ? undefined : { width: listPhoto }}>
+                <FadeLink href={`/work/${current.slug}`} className={`list-preview${sideways ? ' beside' : ''}`} style={sideways ? { width: listPhoto } : { bottom: listFoot, minWidth: listPhoto }}>
                   <Photo img={current.cover} width={listPhoto} label="Preview" />
                   <span className="name">{current.title}</span>
                   <span className="muted">{current.year}</span>
