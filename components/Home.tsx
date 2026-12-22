@@ -434,12 +434,21 @@ export default function Home({
   })
   const endHi = Math.max(N - 0.5, 1)
   const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
-  const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : polAll ? 1 : clamp(Math.min(w / 950, h / 560), 1, 1.6)
+  const polCurveScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : clamp(Math.min(w / 950, h / 560), 1, 1.6)
+  const polScale = polAll && !phone && !sideways ? 1 : polCurveScale
   const polTop = sideways ? '38%' : '48%'
   const polCentred = w < 1100 // no room to park an open Polaroid at the side
   const polOpen = pol >= 0 ? pols[pol] : undefined
   const polTall = 150 / ratio(polOpen?.image, polOpen?.image ? 0.8 : 150 / 172)
   const polZoom = polCentred ? clamp(Math.min((w * 0.82) / (188 * polScale), (h * (sideways ? 0.42 : 0.5)) / (polTall * 1.25 * polScale)), 0.6, 1.8) : 1.45
+  // Browsers draw a moving photo at its layout size and then stretch the result, which blurs it.
+  // So each photo is laid out as many times larger as it will appear, and scaled back down to 150px.
+  // The numbers are the enlargement from the 1000px perspective. Photos far along the curve appear small and stay at 1.
+  const polSharp = (open: boolean, t: number) => {
+    if (open) return Math.max(1, polCentred ? 1.25 * polZoom * polScale : 1.27 * 1.43 * polScale)
+    if (polAll) return Math.max(1, gap / 195)
+    return Math.abs(t) < 6 ? Math.max(1, 1.37 * polCurveScale) : 1
+  }
   const polDrag = useDrag({
     start: () => { if (!polAll) { setTouching(true); setPol(-1); setPolAnim(false) } },
     move: (dx) => { if (!polAll) setPf((v) => clamp(v - dx / (245 * polScale), 0, Math.max(N - 1, 0))) },
@@ -686,6 +695,12 @@ export default function Home({
                     zi = 3000
                     op = 1
                   }
+                  const sharp = polSharp(pol === i, t)
+                  const face: React.CSSProperties & Record<'--sharp', string> = {
+                    '--sharp': sharp.toFixed(3),
+                    opacity: op,
+                    transition: reduce || !polAnim ? 'none' : 'opacity 0.4s',
+                  }
                   return (
                     <button
                       key={item._id}
@@ -694,12 +709,12 @@ export default function Home({
                       aria-pressed={pol === i}
                       onClick={() => polToggle(() => { setPol(pol === i ? -1 : i); if (polCentred) setPf(i) })}
                       onFocus={(e) => { if (!polAll && e.currentTarget.matches(':focus-visible')) { setPf(i); setPol(-1) } }}
-                      style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
+                      style={{ transform: tf, zIndex: zi, aspectRatio: `${item.image ? ratio(item.image) : 150 / 172}`, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)' }}
                     >
                       {item.image ? (
-                        <Photo img={item.image} width={150} zoom={3} className="pol-shadow" />
+                        <Photo img={item.image} width={150} zoom={3} className="pol-face" style={{ ...face, width: 150 * sharp }} />
                       ) : (
-                        <span className="pol-blank pol-shadow" style={{ display: 'block' }}><span /></span>
+                        <span className="pol-blank pol-face" style={face}><span /></span>
                       )}
                     </button>
                   )
