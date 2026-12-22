@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Polaroid, Project, Settings, Img } from '@/lib/data'
 import { src, ratio } from '@/lib/img'
 import { ABOUT_COVERS, NARROW, PHONE, useDrag, useMedia, useSize } from '@/lib/touch'
-import { INTRO_END, LEAVE_END, LEAVE_FADE, SPREAD, clamp01, ease, half, introStage, mix, near, scatter, usePresence, wrap } from '@/lib/motion'
+import { INTRO_END, LEAVE_END, LEAVE_FADE, SPREAD, clamp01, ease, half, introStage, mix, near, usePresence, wrap } from '@/lib/motion'
 import Bars from './Bars'
 import { FadeLink, plainClick } from './PageFade'
 import Photo from './Photo'
@@ -191,31 +191,34 @@ export default function Home({
   // A sideways phone is too short for the whole circle, so it opens on the top of the arc.
   useEffect(() => { if (sideways) setP((v) => (v === 0 ? 1 : v)) }, [sideways])
   const [p, setP] = useState(0)
-  // The opening: t runs from 0 to INTRO_END. Scrolling or touching hurries it along.
+  // The opening: t runs from 0 to INTRO_END. Scrolling and dragging start working once it has finished.
   const [t, setT] = useState(() => (introPlayed || mode !== 'ring' || initialPanel ? INTRO_END : 0))
   const intro = t < INTRO_END
-  const hurry = useRef(false)
   const gspin = useGlide(intro ? 0 : spin, glide(0.12), reduce)
   const [hov, setHov] = useState<Project | null>(null)
-  const gp = useGlide(intro ? 0 : p, 0.12, reduce)
+  const gp = useGlide(intro ? 0 : p, 0.08, reduce)
   const z = Math.min(gp, 1)
   const s = 1 + z * (ringZoom - 1)
   const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
   const topIndex = Math.round(rot / ringDeg)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
-  const clampP = (v: number) => { touched(); hurry.current = true; setP(Math.max(0, Math.min(v, 1 + ringN * 3))) }
+  const clampP = (v: number) => { if (intro) return; touched(); setP(Math.max(0, Math.min(v, 1 + ringN * 3))) }
   // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
   const ringWidth = (i: number) => {
     const away = (((i - topIndex) % ringN) + ringN) % ringN
     return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
   }
+  const ringDir = useRef(0)
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
+    if (intro) return
     touched()
-    hurry.current = true
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + ringN * 3)))
+    // A Mac mouse or trackpad keeps sending large movements after a flick, so each one is limited
+    dy = clamp(dy, -80, 80)
+    ringDir.current = Math.sign(dy)
+    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 800 : dy / 450), 1 + ringN * 3)))
     if (ringSettle.current) clearTimeout(ringSettle.current)
-    ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.round(v) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
+    ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.max(1, ringDir.current > 0 ? Math.ceil(v - 0.15) : Math.floor(v + 0.15)) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
   })
 
   const ringTurn = (dx: number, dy: number, at: { x: number; y: number }) => {
@@ -232,9 +235,9 @@ export default function Home({
   const ringBlank = { width: ringThumb * s, height: ringThumb * s * 1.26, fontSize: ringThumb * s * 0.13 }
   const ringLast = useRef({ x: 0, y: 0 })
   const ringDrag = useDrag({
-    start: () => { hurry.current = true; setTouching(true); setSpun(true) },
-    move: (dx, dy, at) => { ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
-    end: (vx, vy) => { touched(); setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
+    start: () => { if (!intro) { setTouching(true); setSpun(true) } },
+    move: (dx, dy, at) => { if (intro) return; ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
+    end: (vx, vy) => { if (intro) return; touched(); setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
   })
 
   // Play the opening once the first photos have arrived, or after a second if they are slow.
@@ -249,7 +252,7 @@ export default function Home({
       let last = performance.now()
       let at = 0
       const tick = (now: number) => {
-        at += Math.min(now - last, 50) * (hurry.current ? 5 : 1)
+        at += Math.min(now - last, 50)
         last = now
         if (at >= INTRO_END) introPlayed = true
         setT(Math.min(at, INTRO_END))
@@ -294,17 +297,14 @@ export default function Home({
   // Position and opacity of ring photo i, through the opening, at rest, and while leaving
   const ringStyle = (i: number): React.CSSProperties => {
     if (intro) {
-      const { line, circle } = introStage(t)
-      const a = half(i * ringDeg)
-      const step = (w * 0.9) / ringN
-      const small = Math.min(1, (step - 6) / ringThumb)
-      const c = scatter(i, ringN)
-      const flat = { x: mix(c.x * w * 0.9, (a / ringDeg + 0.5) * step, line), y: mix(c.y * ringH * 0.62, 0, line) }
-      const x = mix(flat.x, ringR * Math.sin((a * Math.PI) / 180), circle)
-      const y = mix(flat.y, -ringR * Math.cos((a * Math.PI) / 180), circle)
+      const { circle } = introStage(t)
+      const a = (i * ringDeg * Math.PI) / 180
+      const step = (w * 0.94) / ringN
+      const x = mix((i - (ringN - 1) / 2) * step, ringR * Math.sin(a), circle)
+      const y = mix(0, -ringR * Math.cos(a), circle)
       return {
-        transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(a * circle).toFixed(2)}deg) scale(${mix(small, 1, circle).toFixed(3)})`,
-        opacity: clamp01((t - i * 45) / 420),
+        transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(half(i * ringDeg) * circle).toFixed(2)}deg) scale(${mix(Math.min(1, (step - 6) / ringThumb), 1, circle).toFixed(3)})`,
+        opacity: clamp01((t - i * 40) / 420),
       }
     }
     if (!leave) return { transform: ringSpot(i) }

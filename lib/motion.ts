@@ -27,22 +27,14 @@ export function usePresence(open: boolean, ms: number) {
   return { shown: open || shown, closing: !open && shown }
 }
 
-// Opening of the Ring, in milliseconds: photos appear scattered, form a line, bend into the circle, then stand up.
-export const INTRO_END = 3900
+// Opening of the Ring, in milliseconds: photos appear in a row, the row curls into the circle lying flat, then it stands up.
+export const INTRO_END = 4300
 export function introStage(t: number) {
   return {
-    line: ease(clamp01((t - 900) / 900)),
-    circle: ease(clamp01((t - 1800) / 1100)),
-    tilt: ease(clamp01((t - 1400) / 900)) * 76 * (1 - ease(clamp01((t - 2700) / 1200))),
-    text: clamp01((t - 2900) / 600),
+    circle: ease(clamp01((t - 1700) / 1300)),
+    tilt: ease(clamp01((t - 1300) / 900)) * 76 * (1 - ease(clamp01((t - 2900) / 1300))),
+    text: clamp01((t - 3300) / 600),
   }
-}
-// A steady scatter position for photo i, one per grid cell so none cover each other. Returns -0.5..0.5 on both axes.
-export function scatter(i: number, n: number) {
-  const cols = Math.ceil(n / 2)
-  const cell = n % 5 ? (i * 5 + 3) % n : i
-  const rnd = (k: number) => wrap(Math.sin((i + 1) * k) * 43758.5453, 1) - 0.5
-  return { x: ((cell % cols) + 0.5 + rnd(12.9898) * 0.3) / cols - 0.5, y: (Math.floor(cell / cols) + 0.5 + rnd(78.233) * 0.3) / 2 - 0.5 }
 }
 
 // Leaving the Ring for a project
