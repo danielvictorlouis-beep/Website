@@ -25,7 +25,11 @@ img{display:block;max-width:100%}
 .pill{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:0;background:none;border:0;color:var(--ink);text-align:left}
 a.pill:hover span:first-child,button.pill:hover span:first-child,.pill[aria-expanded="true"] span:first-child,.pill[aria-current="page"] span:first-child,.about .pill{text-decoration:underline;text-underline-offset:4px}
 .bar-name.pill:hover span:first-child{text-decoration:none}
-.pill .plus{font-size:15px;line-height:1}
+.pill .plus{position:relative;flex:none;width:9px;height:9px;transition:transform .34s cubic-bezier(.45,0,.2,1)}
+.plus::before,.plus::after{content:"";position:absolute;left:0;top:4px;width:9px;height:1px;background:currentColor;transition:transform .34s cubic-bezier(.45,0,.2,1)}
+.plus::after{transform:rotate(90deg)}
+[aria-expanded="true"] .plus{transform:rotate(180deg)}
+[aria-expanded="true"] .plus::after{transform:rotate(0)}
 .bar-name{flex:2 1 340px;white-space:nowrap}
 .bar{flex:1 1 100px}
 @media (max-width:860px){.bar-name{flex-basis:200px}.bar-name .role{display:none}}
@@ -46,12 +50,37 @@ a.pill:hover span:first-child,button.pill:hover span:first-child,.pill[aria-expa
 .pol-shadow{box-shadow:0 1px 4px rgba(0,0,0,.14)}
 
 /* View switch */
-.switch{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:400;display:flex;gap:2px;padding:0 6px;background:#fff}
+.switch{position:absolute;left:0;right:0;width:fit-content;margin:0 auto;bottom:20px;z-index:400;display:flex;gap:2px;padding:0 6px;background:#fff}
 .switch button,.switch a,.switch span{min-height:26px;display:inline-flex;align-items:center;padding:0 12px;border:0;background:transparent;color:var(--muted)}
 .switch button:hover,.switch a:hover{color:var(--ink)}
 .switch [aria-pressed="true"],.switch [aria-current="page"],.switch button[aria-pressed="true"]:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
 
+.switch-mark{position:absolute;left:0;top:calc(50% + 9px);height:1px;background:var(--ink);pointer-events:none;transition:transform .5s cubic-bezier(.4,1.1,.45,1),width .5s cubic-bezier(.4,1.1,.45,1),opacity .2s}
+.switch.slides [aria-pressed="true"]{text-decoration:none}
+.switch button{transition:color .35s}
+
+.dot{position:fixed;left:0;top:0;width:14px;height:14px;background:#fff;mix-blend-mode:difference;pointer-events:none;z-index:10000;opacity:0;transition:opacity .2s}
+.dot-cursor,.dot-cursor *{cursor:none!important}
+
+/* Scroll hint: gone once the Ring is zoomed */
+.hint{position:absolute;right:92px;top:21px;color:var(--ink);pointer-events:none;transition:opacity .4s}
+.hint .dotted{animation:hint-dot 1.8s cubic-bezier(.6,0,.3,1) infinite}
+.hint .chev{animation:hint-chev 1.8s ease-in-out infinite}
+@keyframes hint-dot{0%,15%{transform:translateY(10px)}55%,100%{transform:translateY(0)}}
+@keyframes hint-chev{0%,20%{opacity:0;transform:translateY(4px)}50%{opacity:1}85%,100%{opacity:0;transform:translateY(-4px)}}
+
+/* Changing views, and panels rolling down */
+.view-in{animation:view-in .35s ease}
+.view-out{animation:view-in .35s ease reverse forwards;pointer-events:none}
+@keyframes view-in{from{opacity:0}}
+.unroll{animation:unroll .38s cubic-bezier(.16,1,.3,1)}
+.unroll.closing{animation:roll-up .24s cubic-bezier(.4,0,1,1) forwards;pointer-events:none}
+@keyframes unroll{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@keyframes roll-up{from{clip-path:inset(0)}to{clip-path:inset(0 0 100% 0)}}
+
 /* Ring */
+.ring img,.stack img{transition:transform .25s ease}
+@media (hover:hover){.ring a:hover,.ring a:focus-visible{z-index:1}.ring a:hover img,.ring a:focus-visible img{transform:scale(var(--grow,1.18))}.stack a:hover img,.stack a:focus-visible img{transform:scale(1.06)}}
 .ring{position:absolute;left:50%;top:48%;width:0;height:0}
 .ring a{position:absolute;left:0;top:0}
 .ring-centre{position:absolute;left:0;right:0;top:48%;margin:0;transform:translateY(-50%);text-align:center;transition:opacity .4s;pointer-events:none}
@@ -87,7 +116,7 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
 .icon-btn{position:absolute;top:14px;right:16px;width:36px;height:36px;border:0;background:none;display:flex;align-items:center;justify-content:center;z-index:4000}
 
 /* Panels */
-.work{position:absolute;inset:0;z-index:300;background:rgba(255,255,255,.92);backdrop-filter:blur(3px);overflow-y:auto;padding:22px 24px 100px}
+.work{position:absolute;inset:0;z-index:300;background:rgba(255,255,255,.97);backdrop-filter:blur(3px);overflow-y:auto;padding:22px 24px 100px}
 .work-inner{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
 .chips{display:flex;flex-wrap:wrap;gap:4px 20px}
 .chips button{min-height:26px;padding:0;border:0;background:none;color:var(--muted)}
@@ -106,7 +135,29 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
 .about h2{margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .about p{margin:0;white-space:pre-line}
 .about .pill{display:none}
+@media (min-width:801px) and (min-height:481px){.about{animation-name:unroll,make-room}.about.closing{animation-name:roll-up,give-back}}
+@keyframes make-room{from{margin-right:-324px}}
+@keyframes give-back{to{margin-right:-324px}}
 @media (max-width:800px){.about .pill{display:flex}.about{position:absolute;inset:0;z-index:350;background:var(--panel);padding:24px;flex-basis:auto}}
+
+/* On larger screens the photos always fit: beside the table when there is room, otherwise in a row kept free below it */
+@media (min-width:721px) and (min-height:481px){
+  .work{overflow:hidden;padding-bottom:64px}
+  .work-inner{height:100%}
+  .work-rows{flex:1 1 auto;min-height:0}
+  .work-table{flex:1 1 auto;min-height:0;overflow-y:auto}
+  .strip-room{flex:0 0 20vh}
+  .strip{display:flex;height:100%}
+  .strip img,.strip .ph{width:auto;max-width:calc(25% - 6px);height:auto;max-height:100%;object-fit:contain;object-position:0 0}
+}
+@media (min-width:1200px) and (min-height:481px){
+  .work-inner{max-width:none}
+  .work-rows{flex-direction:row;gap:40px}
+  .work-table{flex:0 1 760px}
+  .strip-room{flex:1 1 0;min-width:0}
+  .strip{display:grid;grid-template-columns:repeat(2,auto);grid-template-rows:repeat(2,minmax(0,1fr));justify-content:start}
+  .strip img,.strip .ph{max-width:100%;min-height:0}
+}
 
 /* Detail pages (project / product) */
 .detail{display:flex;flex-wrap:wrap;gap:24px;padding:96px 24px 0}
@@ -132,6 +183,8 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
 .next a:hover,.shop-grid a:hover .name,.list-preview:hover .name{text-decoration:underline;text-underline-offset:3px}
 .next{display:flex;justify-content:flex-end;padding:48px 24px 24px}
 @media (max-width:700px){.detail{padding:40px 16px 0}}
+/* Beside the photos, the details stay in view while the photos scroll */
+@media (min-width:1130px) and (min-height:481px){.detail-left{position:sticky;top:0;align-self:flex-start;max-height:100vh;overflow-y:auto;padding:24px 0;margin-top:-24px}}
 
 /* Lightbox: the original file at full resolution */
 .lightbox{position:fixed;inset:0;z-index:9999;max-width:none;max-height:none;height:100%;margin:0;background:rgba(255,255,255,.97);padding:0;border:0;width:100%}
@@ -185,7 +238,7 @@ sup{display:inline-block;font-size:8px;line-height:0;margin-left:2px}
   .zoom{top:12px;right:12px}
   .zoom button,.icon-btn{width:44px;height:44px}
   .icon-btn{top:8px;right:10px}
-  .track{display:none}
+  .track,.hint{display:none}
   .ring-caption{bottom:74px}
 
   .pol-cap{width:calc(100% - 48px);text-align:center}

@@ -2,11 +2,13 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Polaroid, Project, Settings, Img } from '@/lib/data'
 import { src, ratio } from '@/lib/img'
 import { ABOUT_COVERS, NARROW, PHONE, useDrag, useMedia, useSize } from '@/lib/touch'
+import { INTRO_END, LEAVE_END, LEAVE_FADE, SPREAD, clamp01, ease, half, introStage, mix, near, usePresence, wrap } from '@/lib/motion'
 import Bars from './Bars'
+import { FadeLink, plainClick } from './PageFade'
 import Photo from './Photo'
 
 type Mode = 'ring' | 'stack' | 'list' | 'polaroid'
@@ -20,16 +22,10 @@ const CAT_LABEL: Record<string, string> = {
 const cap = (c: string) => CAT_LABEL[c] || c
 const CAT_ORDER = Object.keys(CAT_LABEL)
 
-// List view on larger screens: size, grey and distance from the middle for each step away from the picked name
-const LIST_SIZE = [44, 30, 22, 16, 12]
-const LIST_GREY = [17, 180, 196, 210, 220]
-const LIST_Y = [0, 41, 70, 92, 108]
-function listStep(steps: number[], ad: number, beyond = 0) {
-  const last = steps.length - 1
-  if (ad >= last) return steps[last] + (ad - last) * beyond
-  const i = Math.floor(ad)
-  return steps[i] + (steps[i + 1] - steps[i]) * (ad - i)
-}
+// The opening plays once per visit, not every time someone comes back to the home page.
+let introPlayed = false
+const LINGER = 2500 // how long the Ring and Stack hold still after someone moves them
+const SWAP = 350 // crossfade between views
 
 function useReducedMotion() {
   const [r, setR] = useState(false)
@@ -148,6 +144,22 @@ export default function Home({
   const [touching, setTouching] = useState(false)
   const glide = (k: number) => (touching ? 0.5 : k)
 
+  // The view being left stays for a moment so the two can crossfade
+  const [was, setWas] = useState<Mode | null>(null)
+  const [swapped, setSwapped] = useState(false)
+  useEffect(() => {
+    if (!was) return
+    const t = setTimeout(() => setWas(null), SWAP)
+    return () => clearTimeout(t)
+  }, [was, mode])
+  const viewClass = (m: Mode) => `view${mode !== m ? ' view-out' : swapped ? ' view-in' : ''}`
+  const work = usePresence(workOpen, reduce ? 0 : 240)
+  const about = usePresence(aboutOpen, reduce ? 0 : 240)
+
+  // Hold the slow movement for a moment after someone scrolls, drags or presses something
+  const quiet = useRef(0)
+  const touched = () => { quiet.current = performance.now() + LINGER }
+
   // The address keeps the current view, so the browser's Back button returns to it.
   useEffect(() => {
     const v = new URLSearchParams(window.location.search).get('view')
@@ -178,26 +190,35 @@ export default function Home({
   const [spun, setSpun] = useState(false)
   // A sideways phone is too short for the whole circle, so it opens on the top of the arc.
   useEffect(() => { if (sideways) setP((v) => (v === 0 ? 1 : v)) }, [sideways])
-  const gspin = useGlide(spin, glide(0.12), reduce)
   const [p, setP] = useState(0)
+  // The opening: t runs from 0 to INTRO_END. Scrolling and dragging start working once it has finished.
+  const [t, setT] = useState(() => (introPlayed || mode !== 'ring' || initialPanel ? INTRO_END : 0))
+  const intro = t < INTRO_END
+  const gspin = useGlide(intro ? 0 : spin, glide(0.12), reduce)
   const [hov, setHov] = useState<Project | null>(null)
-  const gp = useGlide(p, 0.12, reduce)
+  const gp = useGlide(intro ? 0 : p, 0.08, reduce)
   const z = Math.min(gp, 1)
   const s = 1 + z * (ringZoom - 1)
   const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
   const topIndex = Math.round(rot / ringDeg)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
-  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + ringN * 3)))
+  const clampP = (v: number) => { if (intro) return; touched(); setP(Math.max(0, Math.min(v, 1 + ringN * 3))) }
   // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
   const ringWidth = (i: number) => {
     const away = (((i - topIndex) % ringN) + ringN) % ringN
     return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
   }
+  const ringDir = useRef(0)
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + ringN * 3)))
+    if (intro) return
+    touched()
+    // A Mac mouse or trackpad keeps sending large movements after a flick, so each one is limited
+    dy = clamp(dy, -80, 80)
+    ringDir.current = Math.sign(dy)
+    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 800 : dy / 450), 1 + ringN * 3)))
     if (ringSettle.current) clearTimeout(ringSettle.current)
-    ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.round(v) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
+    ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.max(1, ringDir.current > 0 ? Math.ceil(v - 0.15) : Math.floor(v + 0.15)) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
   })
 
   const ringTurn = (dx: number, dy: number, at: { x: number; y: number }) => {
@@ -214,10 +235,84 @@ export default function Home({
   const ringBlank = { width: ringThumb * s, height: ringThumb * s * 1.26, fontSize: ringThumb * s * 0.13 }
   const ringLast = useRef({ x: 0, y: 0 })
   const ringDrag = useDrag({
-    start: () => { setTouching(true); setSpun(true) },
-    move: (dx, dy, at) => { ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
-    end: (vx, vy) => { setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
+    start: () => { if (!intro) { setTouching(true); setSpun(true) } },
+    move: (dx, dy, at) => { if (intro) return; ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
+    end: (vx, vy) => { if (intro) return; touched(); setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
   })
+
+  // Play the opening once the first photos have arrived, or after a second if they are slow.
+  const ringRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!intro) return
+    if (reduce || sideways || mode !== 'ring') { introPlayed = true; setT(INTRO_END); return }
+    if (!ready) return
+    let raf = 0
+    let gone = false
+    const play = () => {
+      let last = performance.now()
+      let at = 0
+      const tick = (now: number) => {
+        at += Math.min(now - last, 50)
+        last = now
+        if (at >= INTRO_END) introPlayed = true
+        setT(Math.min(at, INTRO_END))
+        if (at < INTRO_END) raf = requestAnimationFrame(tick)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    const imgs = [...(ringRef.current?.querySelectorAll('img') || [])]
+    Promise.race([
+      Promise.all(imgs.map((im) => im.decode().catch(() => {}))),
+      new Promise((r) => setTimeout(r, 1000)),
+    ]).then(() => { if (!gone) play() })
+    return () => { gone = true; cancelAnimationFrame(raf) }
+  }, [intro, reduce, sideways, mode, ready])
+
+  // Opening a project: the other photos spread apart and fade, the chosen one straightens, then the page follows.
+  const [leave, setLeave] = useState<{ i: number; t: number } | null>(null)
+  const leaving = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(leaving.current), [])
+  const openProject = (e: React.MouseEvent, i: number, href: string) => {
+    if (reduce || !plainClick(e)) return
+    e.preventDefault()
+    if (leave) return
+    introPlayed = true
+    router.prefetch(href)
+    const t0 = performance.now()
+    const tick = (now: number) => {
+      const lt = now - t0
+      setLeave({ i, t: lt })
+      if (lt < LEAVE_END) leaving.current = requestAnimationFrame(tick)
+      else {
+        router.push(href)
+        // If the page never arrives, bring the Ring back
+        setTimeout(() => setLeave(null), 6000)
+      }
+    }
+    leaving.current = requestAnimationFrame(tick)
+  }
+  const spread = leave ? ease(clamp01(leave.t / SPREAD)) : 0
+  const chosenFade = leave ? ease(clamp01((leave.t - SPREAD * 0.85) / LEAVE_FADE)) : 0
+
+  // Position and opacity of ring photo i, through the opening, at rest, and while leaving
+  const ringStyle = (i: number): React.CSSProperties => {
+    if (intro) {
+      const { circle } = introStage(t)
+      const a = (i * ringDeg * Math.PI) / 180
+      const step = (w * 0.94) / ringN
+      const x = mix((i - (ringN - 1) / 2) * step, ringR * Math.sin(a), circle)
+      const y = mix(0, -ringR * Math.cos(a), circle)
+      return {
+        transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(half(i * ringDeg) * circle).toFixed(2)}deg) scale(${mix(Math.min(1, (step - 6) / ringThumb), 1, circle).toFixed(3)})`,
+        opacity: clamp01((t - i * 40) / 420),
+      }
+    }
+    if (!leave) return { transform: ringSpot(i) }
+    if (i === leave.i) return { transform: `${ringSpot(i)} rotate(${(-half(i * ringDeg - rot) * spread).toFixed(2)}deg)`, opacity: 1 - chosenFade, zIndex: 2 }
+    const d = wrap(i - leave.i + ringN / 2, ringN) - ringN / 2
+    const away = Math.sign(d) * (9 + Math.min(Math.abs(d), 4) * 2.3) * spread
+    return { transform: `translate(-50%, -50%) rotate(${(i * ringDeg + away).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`, opacity: 1 - spread }
+  }
 
   // ---------- Filters (Work table and Stack)
   const cats = useMemo(() => {
@@ -233,43 +328,90 @@ export default function Home({
   const stackVis = stackAll.filter((f) => inF(f.project))
   const [sf, setSf] = useState(Math.floor(stackAll.length / 2))
   const maxS = Math.max(stackVis.length - 1, 0)
-  const f = clamp(sf, 0, maxS)
+  // With enough photos the Stack is endless; a short filtered one has two ends
+  const stackN = stackVis.length
+  const stackLoops = stackN >= 6
+  const inStack = (v: number) => (stackLoops ? v : clamp(v, 0, maxS))
+  const f = inStack(sf)
+  const [stackHov, setStackHov] = useState<number | null>(null)
   const gf = useGlide(f, glide(0.13), reduce)
-  const stackNow = stackVis[Math.round(f)]?.project
+  const stackNow = stackVis[stackHov !== null && stackHov < stackN ? stackHov : stackN ? wrap(Math.round(f), stackN) : 0]?.project
   const stackH = sideways ? (h - 66) / 360 : h / 420
   const stackScale = Math.min(1, w / 370, stackH)
   const stackGap = Math.min(1, w / 650, stackH)
   const stackDrag = useDrag({
     start: () => setTouching(true),
-    move: (dx) => setSf((v) => clamp(clamp(v, 0, maxS) - dx / (290 * stackGap), 0, maxS)),
-    end: (vx) => { setTouching(false); setSf((v) => clamp(Math.round(clamp(v, 0, maxS) - (vx * 150) / (290 * stackGap)), 0, maxS)) },
+    move: (dx) => setSf((v) => inStack(inStack(v) - dx / (290 * stackGap))),
+    end: (vx) => { touched(); setTouching(false); setSf((v) => inStack(Math.round(inStack(v) - (vx * 150) / (290 * stackGap)))) },
   })
+
+  // Left alone, the Ring turns slowly (a full turn in about 105 seconds) and the Stack passes a photo every 1.8 seconds.
+  // Pointing at a photo, tabbing to one, opening a panel or zooming in holds them still.
+  const covered = workOpen || aboutOpen
+  const drifting = !reduce && !touching && !leave && !covered && (mode === 'ring' ? !intro && p === 0 && !hov : mode === 'stack' && stackLoops && stackHov === null)
+  useEffect(() => {
+    if (!drifting) return
+    let raf = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const dt = Math.min(now - last, 50)
+      last = now
+      if (now > quiet.current) {
+        if (mode === 'ring') setSpin((v) => v - (dt * 0.00344) / ringDeg)
+        else setSf((v) => v + dt * 0.00055)
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [drifting, mode, ringDeg])
+  // Zooming in brings the nearest photo to the top
+  useEffect(() => { if (p > 0) setSpin(Math.round) }, [p > 0]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- List
   const [lp, setLp] = useState(Math.floor((projects.length - 1) / 2))
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const maxL = Math.max(projects.length - 1, 0)
   const glp = useGlide(lp, glide(0.14), reduce)
-  const picked = Math.max(0, Math.min(Math.round(lp), maxL))
+  // The names turn like a drum and never end, unless there are too few to go round
+  const listN = projects.length
+  const listLoops = listN >= 9
+  const inList = (v: number, slack = 0) => (listLoops ? v : clamp(v, -slack, maxL + slack))
+  const picked = listLoops ? wrap(Math.round(lp), listN) : clamp(Math.round(lp), 0, maxL)
   const current = projects[picked]
   const listWheelFrame = useFrameWheel((dy) => listWheel(dy))
   function listWheel(dy: number) {
-    setLp((v) => Math.max(-0.4, Math.min(v + dy / 260, maxL + 0.4)))
+    setLp((v) => inList(v + dy / 260, 0.4))
     if (settle.current) clearTimeout(settle.current)
-    settle.current = setTimeout(() => setLp((v) => Math.max(0, Math.min(Math.round(v), maxL))), 160)
+    settle.current = setTimeout(() => setLp((v) => inList(Math.round(v))), 160)
   }
 
   const listDrag = useDrag({
     start: () => { setTouching(true); if (settle.current) clearTimeout(settle.current) },
-    move: (_dx, dy) => setLp((v) => clamp(v - dy / 50, -0.4, maxL + 0.4)),
-    end: (_vx, vy) => { setTouching(false); setLp((v) => clamp(Math.round(v - (vy * 160) / 50), 0, maxL)) },
+    move: (_dx, dy) => setLp((v) => inList(v - dy / 50, 0.4)),
+    end: (_vx, vy) => { setTouching(false); setLp((v) => inList(Math.round(v - (vy * 160) / 50))) },
   })
   // On phones the preview sits above the names, sized to the room that is left.
   const listTop = narrow ? h * 0.7 : sideways ? (h - 66) / 2 : h / 2
   const listRoom = narrow ? listTop - 175 : h - 130
   // Beside the names, the preview takes the space the longest name leaves free.
-  const listLongest = Math.max(0, ...projects.map((x) => x.client.length)) * 35
-  const listMax = narrow ? w - 32 : clamp(w / 2 - 48 - listLongest / 2, 190, 420)
+  const listFont = phone ? 44 : Math.min(clamp(w * 0.054, 36, 84), h * 0.11)
+  const listLongest = Math.max(0, ...projects.map((x) => x.client.length)) * listFont * 0.72
+  const listMax = narrow ? w - 32 : sideways ? clamp(w / 2 - 48 - listLongest / 2, 190, 420) : clamp(w - 88 - listLongest, 190, 420)
+  // Big names move left of centre when the photo needs the room
+  const listX = phone ? w / 2 : Math.min(w / 2, w - 64 - listMax - listLongest / 2)
+  // Arrow keys turn the names
+  useEffect(() => {
+    if (mode !== 'list' || covered) return
+    const onKey = (e: KeyboardEvent) => {
+      const dir = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+      if (!dir || e.metaKey || e.ctrlKey || e.altKey) return
+      e.preventDefault()
+      setLp((v) => (listLoops ? Math.round(v) + dir : clamp(Math.round(v) + dir, 0, maxL)))
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [mode, covered, listLoops, maxL])
   const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, listMax))
 
   // ---------- Polaroids
@@ -313,11 +455,29 @@ export default function Home({
   const [wh, setWh] = useState<string | null>(null)
 
   const switchTo = (m: Mode) => {
+    if (m !== mode && !reduce) { setWas(mode); setSwapped(true) }
+    setHov(null)
+    setStackHov(null)
     setMode(m)
     setWorkOpen(false)
     if (aboutCovers) setAboutOpen(false)
     window.history.replaceState(null, '', m === 'ring' ? '/' : `/?view=${m}`)
   }
+
+  // The line under the chosen view slides to the next one
+  const switchRef = useRef<HTMLElement>(null)
+  const [mark, setMark] = useState<{ x: number; w: number } | null>(null)
+  const shownMode = workOpen || (aboutCovers && aboutOpen) ? null : mode
+  useLayoutEffect(() => {
+    const place = () => {
+      const b = switchRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')
+      if (!b) { setMark(null); return }
+      const pad = parseFloat(getComputedStyle(b).paddingLeft)
+      setMark({ x: b.offsetLeft + pad, w: b.offsetWidth - pad * 2 })
+    }
+    place()
+    document.fonts?.ready.then(place)
+  }, [shownMode, w])
 
   const views: [Mode, string][] = [
     ['ring', L.ring],
@@ -342,21 +502,24 @@ export default function Home({
           {/* Work covers the views, so keep them out of keyboard and screen reader reach */}
           <div inert={workOpen || (aboutCovers && aboutOpen)}>
           {/* RING */}
-          {mode === 'ring' && (
-            <div className="view" onWheel={ringWheel} {...ringDrag}>
-              <div className="ring" style={{ top: ringTop, willChange: gp === p && gspin === spin ? 'auto' : 'transform', transform: `translateY(${(ringR * s * z).toFixed(1)}px) rotate(${(-rot).toFixed(2)}deg)` }}>
+          {(mode === 'ring' || was === 'ring') && (
+            <div className={viewClass('ring')} inert={mode !== 'ring'} onWheel={ringWheel} {...ringDrag} style={intro ? { perspective: 1400, perspectiveOrigin: `50% ${ringTop}` } : undefined}>
+              <noscript><style>{'.ring a{opacity:1!important}'}</style></noscript>
+              <div className="ring" ref={ringRef} style={{ top: ringTop, '--grow': z < 0.5 ? 1.18 : 1.03, willChange: !intro && !drifting && gp === p && gspin === spin ? 'auto' : 'transform', transform: intro ? `rotateX(${introStage(t).tilt.toFixed(2)}deg)` : `translateY(${(ringR * s * z).toFixed(1)}px) rotate(${(-rot).toFixed(2)}deg)` } as React.CSSProperties}>
                 {ringFrames.map((fr, i) => !fr.project ? (
-                  <span key={fr.key} className="ph ring-empty" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, ...ringBlank, transform: ringSpot(i) }} />
+                  <span key={fr.key} className="ph ring-empty" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, ...ringBlank, ...ringStyle(i) }} />
                 ) : (
                   <Link
                     key={fr.key}
                     href={`/work/${fr.project.slug}`}
                     aria-label={`${fr.project.client}, ${fr.project.title}`}
+                    prefetch={hov === fr.project ? true : null}
+                    onClick={(e) => openProject(e, i, `/work/${fr.project!.slug}`)}
                     onMouseEnter={() => setHov(fr.project)}
                     onMouseLeave={() => setHov(null)}
                     onFocus={() => setHov(fr.project)}
                     onBlur={() => setHov(null)}
-                    style={{ transform: ringSpot(i) }}
+                    style={ringStyle(i)}
                   >
                     {fr.img ? (
                       <img src={src(fr.img, ringWidth(i))} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
@@ -366,9 +529,14 @@ export default function Home({
                   </Link>
                 ))}
               </div>
-              <p className="ring-centre" style={{ top: ringTop, opacity: z < 0.15 && ringR > 90 ? 1 : 0 }}>
+              <p className="ring-centre" style={{ top: ringTop, opacity: z < 0.15 && ringR > 90 ? (intro ? introStage(t).text : 1 - chosenFade) : 0, transition: intro || leave ? 'none' : undefined }}>
                 {phone && spun && atTop?.project ? <>{atTop.project.client}<br /><span className="muted">{atTop.project.title}</span></> : hov && !phone ? `${hov.client}, ${hov.title}` : settings.tagline}
               </p>
+              <svg className="hint" width="44" height="28" viewBox="0 0 44 28" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true" style={{ opacity: intro || p > 0 || leave ? 0 : 1 }}>
+                <rect x="1" y="1" width="16" height="26" rx="8" />
+                <circle className="dotted" cx="9" cy="9" r="1.9" fill="currentColor" stroke="none" />
+                <g className="chev"><path d="M29 14l4-4 4 4" /><path d="M29 19l4-4 4 4" /></g>
+              </svg>
               <div className="zoom">
                 <button type="button" aria-label="Zoom out" onClick={() => clampP(p > 1 ? Math.round(p) - 1 : 0)}>
                   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" /></svg>
@@ -379,7 +547,7 @@ export default function Home({
               </div>
               <div className="track" aria-hidden="true"><i style={{ top: `${Math.min(gp / 8, 1) * 82}%`, transition: 'none' }} /></div>
               {atTop?.project && (
-                <div className="ring-caption" style={{ opacity: z >= 1 ? 1 : 0 }}>
+                <div className="ring-caption" style={{ opacity: z >= 1 && !chosenFade ? 1 : 0 }}>
                   <span className="muted">{[atTop.project.client, atTop.project.year].filter(Boolean).join(', ')}</span>
                   <span>{atTop.project.title}.</span>
                 </div>
@@ -388,8 +556,8 @@ export default function Home({
           )}
 
           {/* STACK */}
-          {mode === 'stack' && (
-            <div className="view" onWheel={(e) => step(e, (d) => setSf(clamp(Math.round(f) + d, 0, maxS)))} {...stackDrag}>
+          {(mode === 'stack' || was === 'stack') && (
+            <div className={viewClass('stack')} inert={mode !== 'stack'} onWheel={(e) => { touched(); step(e, (d) => setSf(inStack(Math.round(f) + d))) }} {...stackDrag}>
               {stackNow && (
                 <div className="stack-now">
                   <span>{stackNow.title}</span>
@@ -399,7 +567,7 @@ export default function Home({
               )}
               <div className="stack">
                 {stackVis.map((fr, k) => {
-                  const d = k - gf
+                  const d = stackLoops ? wrap(k - gf + stackN / 2, stackN) - stackN / 2 : k - gf
                   const a = Math.abs(d)
                   const sg = Math.sign(d)
                   const lerp = (p0: number, p1: number, t: number) => p0 + (p1 - p0) * Math.max(0, Math.min(t, 1))
@@ -408,11 +576,18 @@ export default function Home({
                   const sc = stackScale * (a <= 1 ? lerp(1, 0.9, a) : lerp(0.9, 0.94, a - 1))
                   const style = {
                     zIndex: 100 - Math.round(a * 2),
+                    // Photos fade where the loop joins, at the far ends
+                    opacity: stackLoops ? clamp01(stackN / 2 - a) : 1,
                     transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${(-x * 0.58).toFixed(1)}px) skewY(-24deg) scale(${(sx * sc).toFixed(3)}, ${sc.toFixed(3)})`,
                   }
                   const photo = <Photo img={fr.img} width={190} className="stack-shadow" label={fr.project?.client} />
                   return fr.project ? (
-                    <Link key={fr.key} href={`/work/${fr.project.slug}`} aria-label={`${fr.project.client}, ${fr.project.title}`} onFocus={() => setSf(k)} style={style}>{photo}</Link>
+                    <FadeLink key={fr.key} href={`/work/${fr.project.slug}`} aria-label={`${fr.project.client}, ${fr.project.title}`}
+                      onMouseEnter={() => { if (!phone) setStackHov(k) }}
+                      onMouseLeave={() => setStackHov(null)}
+                      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) { setSf((v) => (stackLoops ? near(k, v, stackN) : k)); setStackHov(k) } }}
+                      onBlur={() => setStackHov(null)}
+                      style={style}>{photo}</FadeLink>
                   ) : (
                     <span key={fr.key} className="stack-blank" aria-hidden="true" style={style}>{photo}</span>
                   )
@@ -420,7 +595,7 @@ export default function Home({
               </div>
               <nav className="filters" aria-label="Filter" onPointerDown={(e) => e.stopPropagation()}>
                 {['all', ...cats].map((c) => (
-                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { touched(); setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
                     {c === 'all' ? 'all' : c}<sup>{count(c)}</sup>
                   </button>
                 ))}
@@ -429,48 +604,48 @@ export default function Home({
           )}
 
           {/* LIST: names glide continuously with the scroll, then settle on the nearest one */}
-          {mode === 'list' && (
-            <div className="view" onWheel={listWheelFrame} {...listDrag} style={{ padding: 24 }}>
+          {(mode === 'list' || was === 'list') && (
+            <div className={viewClass('list')} inert={mode !== 'list'} onWheel={listWheelFrame} {...listDrag} style={{ padding: 24 }}>
               <h2 className="label">Selected work</h2>
               {!projects.length && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add projects in the dashboard and they’ll appear here.</p>}
-              <div className="list-names" aria-label="Projects" style={{ top: listTop }}>
+              <div className="list-names" aria-label="Projects" style={{ top: listTop, perspective: phone ? undefined : 900 }}>
                 {projects.map((x, i) => {
-                  const d = i - glp
+                  const d = listLoops ? near(i, glp, listN) - glp : i - glp
                   const ad = Math.abs(d)
-                  const y = Math.sign(d) * (phone ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : listStep(LIST_Y, ad, 14))
-                  const sc = phone ? Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad) : listStep(LIST_SIZE, ad) / LIST_SIZE[0]
-                  const shade = Math.round(phone ? 17 + Math.min(ad, 1) * 90 : listStep(LIST_GREY, ad))
+                  const y = Math.sign(d) * (phone ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : Math.sin(Math.min(ad * 0.34, 1.4)) * listFont * 2.96)
+                  const sc = phone ? Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad) : 1 - Math.min(ad, 4) * 0.07
+                  const shade = Math.round(17 + Math.min(ad, 1) * (phone ? 90 : 170))
                   const style: React.CSSProperties = {
                     position: 'absolute',
-                    left: '50%',
+                    left: listX,
                     top: 0,
                     whiteSpace: 'nowrap',
-                    fontSize: Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)),
+                    fontSize: phone ? Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)) : Math.min(listFont, (w - 88 - listMax) / (x.client.length * 0.72)),
                     color: `rgb(${shade},${shade},${shade})`,
-                    opacity: !phone ? 1 : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
-                    visibility: narrow && (d < -1.25 || d > 3.25) ? 'hidden' : undefined,
-                    transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
+                    opacity: !phone ? clamp01(1 - (ad - 3.2) / 1.2) : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
+                    visibility: (narrow && (d < -1.25 || d > 3.25)) || ad > 5 ? 'hidden' : undefined,
+                    transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px)${phone ? '' : ` rotateX(${(-d * 17).toFixed(1)}deg)`} scale(${sc.toFixed(3)})`,
                   }
                   return i === picked ? (
-                    <Link key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</Link>
+                    <FadeLink key={x._id} href={`/work/${x.slug}`} style={style}>{x.client}</FadeLink>
                   ) : (
-                    <button key={x._id} type="button" onClick={() => setLp(i)} style={style}>{x.client}</button>
+                    <button key={x._id} type="button" onClick={() => setLp((v) => (listLoops ? near(i, Math.round(v), listN) : i))} style={style}>{x.client}</button>
                   )
                 })}
               </div>
               {current && (
-                <Link href={`/work/${current.slug}`} className="list-preview" style={narrow ? undefined : { width: listPhoto }}>
+                <FadeLink href={`/work/${current.slug}`} className="list-preview" style={narrow ? undefined : { width: listPhoto }}>
                   <Photo img={current.cover} width={listPhoto} label="Preview" />
                   <span className="name">{current.title}</span>
                   <span className="muted">{current.year}</span>
-                </Link>
+                </FadeLink>
               )}
             </div>
           )}
 
           {/* POLAROIDS */}
-          {mode === 'polaroid' && (
-            <div className={`view pol${phone && polAll ? ' pol-all' : ''}`} onWheel={phone && polAll ? undefined : polWheel} {...polDrag}>
+          {(mode === 'polaroid' || was === 'polaroid') && (
+            <div className={`${viewClass('polaroid')} pol${phone && polAll ? ' pol-all' : ''}`} inert={mode !== 'polaroid'} onWheel={phone && polAll ? undefined : polWheel} {...polDrag}>
               <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
               <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? polRest : N + 1); setPol(-1) })}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
@@ -541,8 +716,8 @@ export default function Home({
           </div>
 
           {/* WORK TABLE */}
-          {workOpen && (
-            <div className="work">
+          {work.shown && (
+            <div className={`work unroll${work.closing ? ' closing' : ''}`} inert={work.closing}>
               <div className="work-inner">
                 <div className="chips">
                   {['all', ...cats].map((c) => (
@@ -552,6 +727,7 @@ export default function Home({
                   ))}
                 </div>
                 <div className="work-rows" onMouseLeave={() => setWh(null)}>
+                <div className="work-table">
                 <table className="table">
                   <thead>
                     <tr><th scope="col" style={{ width: 56 }}>#</th><th scope="col">Client</th><th scope="col">Title</th><th scope="col">Category</th><th scope="col">Year</th></tr>
@@ -561,39 +737,43 @@ export default function Home({
                       <tr key={x._id} onMouseEnter={() => { if (!phone) setWh(x._id) }} onClick={() => { if (phone) router.push(`/work/${x.slug}`) }} style={{ color: !wh || wh === x._id ? 'var(--ink)' : '#9a9a9a' }}>
                         <td>P{String(i + 1).padStart(2, '0')}</td>
                         <td>{x.client}</td>
-                        <td><Link href={`/work/${x.slug}`} onFocus={() => setWh(x._id)} style={{ textDecoration: 'underline' }}>{x.title}</Link></td>
+                        <td><FadeLink href={`/work/${x.slug}`} onFocus={() => setWh(x._id)} style={{ textDecoration: 'underline' }}>{x.title}</FadeLink></td>
                         <td>{x.categories.map(cap).join(', ')}</td>
                         <td>{x.year}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                </div>
+                <div className="strip-room">
                 {wh && (() => {
                   const x = projects.find((y) => y._id === wh)
                   const imgs = x ? ([x.cover, ...x.gallery].filter(Boolean) as Img[]).slice(0, 4) : []
                   return x ? (
-                    <Link href={`/work/${x.slug}`} className="strip" aria-label={`Open ${x.client}`}>
+                    <FadeLink href={`/work/${x.slug}`} className="strip" aria-label={`Open ${x.client}`}>
                       {imgs.length
                         ? imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)
                         : [1, 2, 3, 4].map((k) => <span key={k} className="ph">{x.client} {k}</span>)}
-                    </Link>
+                    </FadeLink>
                   ) : null
                 })()}
+                </div>
                 </div>
               </div>
             </div>
           )}
 
-          <nav className="switch" aria-label="View">
+          <nav className="switch slides" aria-label="View" ref={switchRef}>
+            <i className="switch-mark" aria-hidden="true" style={mark ? { transform: `translateX(${mark.x}px)`, width: mark.w } : { opacity: 0 }} />
             {views.map(([id, label]) => (
               <button key={id} type="button" aria-pressed={mode === id && !workOpen && !(aboutCovers && aboutOpen)} onClick={() => switchTo(id)}>{label}</button>
             ))}
-            <Link href="/shop" className="switch-shop">{L.shop}</Link>
+            <FadeLink href="/shop" className="switch-shop">{L.shop}</FadeLink>
           </nav>
         </section>
 
-        {aboutOpen && (
-          <aside className="about" aria-label="About">
+        {about.shown && (
+          <aside className={`about unroll${about.closing ? ' closing' : ''}`} inert={about.closing} aria-label="About">
             {settings.information && <div><h2 className="label">Information</h2><p>{settings.information}</p></div>}
             {!!settings.disciplines.length && <div><h2 className="label">Disciplines</h2><p>{settings.disciplines.join('\n')}</p></div>}
             {!!settings.clients.length && <div><h2 className="label">Selected clients</h2><p>{settings.clients.join('\n')}</p></div>}
