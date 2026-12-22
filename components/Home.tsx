@@ -1,19 +1,35 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Polaroid, Project, Settings, Img } from '@/lib/data'
 import { src, ratio } from '@/lib/img'
+import { ABOUT_COVERS, NARROW, PHONE, useDrag, useMedia, useSize } from '@/lib/touch'
 import Bars from './Bars'
 import Photo from './Photo'
 
 type Mode = 'ring' | 'stack' | 'list' | 'polaroid'
+const MODES: Mode[] = ['ring', 'stack', 'list', 'polaroid']
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi))
 type Frame = { img: Img | null; project: Project | null; key: string }
 
 const CAT_LABEL: Record<string, string> = {
   photography: 'Photography', production: 'Production', editorial: 'Editorial', campaign: 'Campaign', music: 'Music', film: 'Film',
 }
 const cap = (c: string) => CAT_LABEL[c] || c
+const CAT_ORDER = Object.keys(CAT_LABEL)
+
+// List view on larger screens: size, grey and distance from the middle for each step away from the picked name
+const LIST_SIZE = [44, 30, 22, 16, 12]
+const LIST_GREY = [17, 180, 196, 210, 220]
+const LIST_Y = [0, 41, 70, 92, 108]
+function listStep(steps: number[], ad: number, beyond = 0) {
+  const last = steps.length - 1
+  if (ad >= last) return steps[last] + (ad - last) * beyond
+  const i = Math.floor(ad)
+  return steps[i] + (steps[i + 1] - steps[i]) * (ad - i)
+}
 
 function useReducedMotion() {
   const [r, setR] = useState(false)
@@ -27,27 +43,12 @@ function useReducedMotion() {
   return r
 }
 
-// Spreads project photos round-robin into a fixed number of frames.
+// One frame per project, showing its cover. Any frames left over stay empty.
 function frames(projects: Project[], n: number): Frame[] {
-  const pools = projects.map((p) => [p.cover, ...p.gallery].filter(Boolean) as Img[])
-  const out: Frame[] = []
-  if (!projects.length) return Array.from({ length: n }, (_, i) => ({ img: null, project: null, key: 'e' + i }))
-  let round = 0
-  while (out.length < n) {
-    let added = false
-    projects.forEach((p, i) => {
-      if (out.length >= n) return
-      const pool = pools[i]
-      const img = pool.length ? pool[round % pool.length] : null
-      if (round < Math.max(pool.length, 1) || out.length < n) {
-        out.push({ img, project: p, key: `${p._id}-${round}` })
-        added = true
-      }
-    })
-    round++
-    if (!added || round > 200) break
-  }
-  return out.slice(0, n)
+  return Array.from({ length: n }, (_, i) => {
+    const p = projects[i]
+    return { img: p ? p.cover || p.gallery[0] || null : null, project: p || null, key: p ? p._id : 'e' + i }
+  })
 }
 
 // Eases a value toward its target on every screen refresh (no CSS transitions to fight).
@@ -56,9 +57,15 @@ function useGlide(target: number, k = 0.14, instant = false) {
   const cur = useRef(target)
   const tgt = useRef(target)
   const raf = useRef<number | null>(null)
+  const speed = useRef(k)
   tgt.current = target
+  speed.current = k
   useEffect(() => {
-    const tick = () => {
+    let last = 0
+    const tick = (now: number) => {
+      // k is the share covered in 1/60 s, so the speed is the same at any refresh rate
+      const step = last ? Math.min((now - last) / (1000 / 60), 6) : 1
+      last = now
       const d = tgt.current - cur.current
       if (instant || Math.abs(d) < 0.0005) {
         cur.current = tgt.current
@@ -66,30 +73,14 @@ function useGlide(target: number, k = 0.14, instant = false) {
         raf.current = null
         return
       }
-      cur.current += d * k
+      cur.current += d * (1 - Math.pow(1 - speed.current, step))
       setV(cur.current)
       raf.current = requestAnimationFrame(tick)
     }
     if (!raf.current) raf.current = requestAnimationFrame(tick)
-  }, [target, k, instant])
+  }, [target, instant])
   useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
   return v
-}
-
-// Measures the stage so the views can fit shorter screens. Zero until measured.
-function useSize() {
-  const ref = useRef<HTMLElement>(null)
-  const [size, setSize] = useState({ w: 0, h: 0 })
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight })
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, size] as const
 }
 
 // Collects wheel movement and applies it once per screen refresh, so a fast
@@ -126,9 +117,6 @@ function useStepper() {
   }
 }
 
-// Where photo i sits on the ring: centred on its spoke, standing on the circle.
-const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${i * 15}deg) translateY(-270px) translateY(-50%)`
-
 export default function Home({
   settings,
   projects,
@@ -145,11 +133,27 @@ export default function Home({
   const L = settings.labels
   const reduce = useReducedMotion()
   const step = useStepper()
-  const [stage, { w: stageW, h: stageH }] = useSize()
 
   const [mode, setMode] = useState<Mode>(initialView || 'ring')
   const [workOpen, setWorkOpen] = useState(initialPanel === 'work')
   const [aboutOpen, setAboutOpen] = useState(initialPanel === 'about')
+
+  // ---------- Screen
+  const router = useRouter()
+  const [stageRef, { w, h, ready }] = useSize<HTMLElement>()
+  const phone = useMedia(PHONE)
+  const narrow = useMedia(NARROW)
+  const aboutCovers = useMedia(ABOUT_COVERS)
+  const sideways = phone && !narrow
+  const [touching, setTouching] = useState(false)
+  const glide = (k: number) => (touching ? 0.5 : k)
+
+  // The address keeps the current view, so the browser's Back button returns to it.
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get('view')
+    const m = MODES.find((x) => x === v)
+    if (m) setMode(m)
+  }, [])
 
   // Escape closes the open panel
   useEffect(() => {
@@ -160,44 +164,92 @@ export default function Home({
   }, [workOpen, aboutOpen])
 
   // ---------- Ring
-  const ringFrames = useMemo(() => frames(projects, 24), [projects])
+  // The circle fills the stage. Photos are as wide as they can be before upright ones touch their neighbours.
+  const ringN = Math.max(14, projects.length)
+  const ringDeg = 360 / ringN
+  const ringFrames = useMemo(() => frames(projects, ringN), [projects, ringN])
+  const ringH = phone ? h - 66 : h
+  const ringRoom = phone ? Math.min(w, ringH) / 2 - 8 : Math.min(w / 2 - 48, h * 0.48 - 12, h * 0.52 - 64)
+  const ringR = Math.max(40, ringRoom / 1.27)
+  const ringThumb = (ringR * 4.76) / ringN
+  const ringTop = phone ? `${ringH / 2}px` : '48%'
+  const ringZoom = Math.max(1.5, (phone ? Math.min(w * 0.6, (ringH - 120) / 1.5) : Math.min(w * 0.26, (h - 300) / 1.5)) / ringThumb)
+  const [spin, setSpin] = useState(0)
+  const [spun, setSpun] = useState(false)
+  // A sideways phone is too short for the whole circle, so it opens on the top of the arc.
+  useEffect(() => { if (sideways) setP((v) => (v === 0 ? 1 : v)) }, [sideways])
+  const gspin = useGlide(spin, glide(0.12), reduce)
   const [p, setP] = useState(0)
   const [hov, setHov] = useState<Project | null>(null)
   const gp = useGlide(p, 0.12, reduce)
   const z = Math.min(gp, 1)
-  // At rest the whole circle (270 radius plus photos) fits between the top edge and the view switch
-  const fit = stageH ? Math.min(1, (stageH * 0.48 - 12) / 332, (stageH * 0.52 - 64) / 332) : 1
-  const s = (1 + z * 2.6) * (fit + (1 - fit) * z)
-  const rot = Math.max(gp - 1, 0) * 15
-  const step15 = Math.round(rot / 15)
-  const atTop = ringFrames[((step15 % 24) + 24) % 24]
-  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + 24 * 3)))
+  const s = 1 + z * (ringZoom - 1)
+  const rot = (Math.max(gp - 1, 0) + gspin) * ringDeg
+  const topIndex = Math.round(rot / ringDeg)
+  const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
+  const clampP = (v: number) => setP(Math.max(0, Math.min(v, 1 + ringN * 3)))
+  // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
+  const ringWidth = (i: number) => {
+    const away = (((i - topIndex) % ringN) + ringN) % ringN
+    return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
+  }
   const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ringWheel = useFrameWheel((dy) => {
-    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 220), 1 + 24 * 3)))
+    setP((v) => Math.max(0, Math.min(v + (v < 1 ? dy / 500 : dy / 180), 1 + ringN * 3)))
     if (ringSettle.current) clearTimeout(ringSettle.current)
     ringSettle.current = setTimeout(() => setP((v) => (v > 1 ? Math.round(v) : v > 0.6 ? 1 : v < 0.15 ? 0 : v)), 180)
   })
 
+  const ringTurn = (dx: number, dy: number, at: { x: number; y: number }) => {
+    const box = stageRef.current?.getBoundingClientRect()
+    if (!box) return 0
+    if (z > 0.5) return ((dx / (ringR * s)) * 57.3) / ringDeg
+    const cx = at.x - box.left - box.width / 2
+    const cy = at.y - box.top - (phone ? ringH / 2 : box.height * 0.48)
+    // How far the finger travelled around the centre
+    return (((cx * dy - cy * dx) / Math.max(cx * cx + cy * cy, 3600)) * 57.3) / ringDeg
+  }
+  // Where photo i sits: centred on the circle, turned to face outwards.
+  const ringSpot = (i: number) => `translate(-50%, -50%) rotate(${(i * ringDeg).toFixed(2)}deg) translateY(${(-ringR * s).toFixed(1)}px)`
+  const ringBlank = { width: ringThumb * s, height: ringThumb * s * 1.26, fontSize: ringThumb * s * 0.13 }
+  const ringLast = useRef({ x: 0, y: 0 })
+  const ringDrag = useDrag({
+    start: () => { setTouching(true); setSpun(true) },
+    move: (dx, dy, at) => { ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
+    end: (vx, vy) => { setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
+  })
+
   // ---------- Filters (Work table and Stack)
-  const cats = useMemo(() => Array.from(new Set(projects.flatMap((x) => x.categories))), [projects])
+  const cats = useMemo(() => {
+    const used = new Set(projects.flatMap((x) => x.categories))
+    return [...CAT_ORDER.filter((c) => used.has(c)), ...[...used].filter((c) => !CAT_ORDER.includes(c))]
+  }, [projects])
   const [filter, setFilter] = useState('all')
   const inF = (x: Project | null) => filter === 'all' || !!x?.categories.includes(filter)
   const count = (c: string) => (c === 'all' ? projects.length : projects.filter((x) => x.categories.includes(c)).length)
 
   // ---------- Stack
-  const stackAll = useMemo(() => frames(projects, Math.min(Math.max(projects.reduce((n, x) => n + 1 + x.gallery.length, 0), 12), 40)), [projects])
+  const stackAll = useMemo(() => frames(projects, projects.length || 12), [projects])
   const stackVis = stackAll.filter((f) => inF(f.project))
   const [sf, setSf] = useState(Math.floor(stackAll.length / 2))
-  const f = Math.max(0, Math.min(sf, stackVis.length - 1))
-  const gf = useGlide(f, 0.13, reduce)
-  const stackNow = stackVis[f]?.project
+  const maxS = Math.max(stackVis.length - 1, 0)
+  const f = clamp(sf, 0, maxS)
+  const gf = useGlide(f, glide(0.13), reduce)
+  const stackNow = stackVis[Math.round(f)]?.project
+  const stackH = sideways ? (h - 66) / 360 : h / 420
+  const stackScale = Math.min(1, w / 370, stackH)
+  const stackGap = Math.min(1, w / 650, stackH)
+  const stackDrag = useDrag({
+    start: () => setTouching(true),
+    move: (dx) => setSf((v) => clamp(clamp(v, 0, maxS) - dx / (290 * stackGap), 0, maxS)),
+    end: (vx) => { setTouching(false); setSf((v) => clamp(Math.round(clamp(v, 0, maxS) - (vx * 150) / (290 * stackGap)), 0, maxS)) },
+  })
 
   // ---------- List
-  const [lp, setLp] = useState(0)
+  const [lp, setLp] = useState(Math.floor((projects.length - 1) / 2))
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const maxL = Math.max(projects.length - 1, 0)
-  const glp = useGlide(lp, 0.14, reduce)
+  const glp = useGlide(lp, glide(0.14), reduce)
   const picked = Math.max(0, Math.min(Math.round(lp), maxL))
   const current = projects[picked]
   const listWheelFrame = useFrameWheel((dy) => listWheel(dy))
@@ -207,12 +259,26 @@ export default function Home({
     settle.current = setTimeout(() => setLp((v) => Math.max(0, Math.min(Math.round(v), maxL))), 160)
   }
 
+  const listDrag = useDrag({
+    start: () => { setTouching(true); if (settle.current) clearTimeout(settle.current) },
+    move: (_dx, dy) => setLp((v) => clamp(v - dy / 50, -0.4, maxL + 0.4)),
+    end: (_vx, vy) => { setTouching(false); setLp((v) => clamp(Math.round(v - (vy * 160) / 50), 0, maxL)) },
+  })
+  // On phones the preview sits above the names, sized to the room that is left.
+  const listTop = narrow ? h * 0.7 : sideways ? (h - 66) / 2 : h / 2
+  const listRoom = narrow ? listTop - 175 : h - 130
+  // Beside the names, the preview takes the space the longest name leaves free.
+  const listLongest = Math.max(0, ...projects.map((x) => x.client.length)) * 35
+  const listMax = narrow ? w - 32 : clamp(w / 2 - 48 - listLongest / 2, 190, 420)
+  const listPhoto = Math.round(clamp(listRoom * ratio(current?.cover), 60, listMax))
+
   // ---------- Polaroids
   const pols = polaroids.length ? polaroids : []
   const N = pols.length
-  const [pf, setPf] = useState(Math.floor(N / 2))
+  const polRest = Math.floor(N * 0.4)
+  const [pf, setPf] = useState(polRest)
   const [pol, setPol] = useState(-1)
-  const gpf = useGlide(pf, 0.12, reduce)
+  const gpf = useGlide(pf, glide(0.12), reduce)
   const [polAnim, setPolAnim] = useState(false)
   const polToggle = (fn: () => void) => { setPolAnim(true); fn(); setTimeout(() => setPolAnim(false), 650) }
   const polWheel = useFrameWheel((dy) => {
@@ -226,11 +292,22 @@ export default function Home({
   })
   const endHi = Math.max(N - 0.5, 1)
   const polAll = N > 0 && (pf >= endHi || pf <= -1.5)
-  const cols = Math.ceil(Math.sqrt(N * 1.6)) || 1
+  const polScale = sideways ? Math.min(0.85, (h - 66) / 330) : phone ? Math.min(1.25, w / 330, h / 520) : polAll ? 1 : clamp(Math.min(w / 950, h / 560), 1, 1.6)
+  const polTop = sideways ? '38%' : '48%'
+  const polCentred = w < 1100 // no room to park an open Polaroid at the side
+  const polOpen = pol >= 0 ? pols[pol] : undefined
+  const polTall = 150 / ratio(polOpen?.image, polOpen?.image ? 0.8 : 150 / 172)
+  const polZoom = polCentred ? clamp(Math.min((w * 0.82) / (188 * polScale), (h * (sideways ? 0.42 : 0.5)) / (polTall * 1.25 * polScale)), 0.6, 1.8) : 1.45
+  const polDrag = useDrag({
+    start: () => { if (!polAll) { setTouching(true); setPol(-1); setPolAnim(false) } },
+    move: (dx) => { if (!polAll) setPf((v) => clamp(v - dx / (245 * polScale), 0, Math.max(N - 1, 0))) },
+    end: (vx) => { setTouching(false); if (!polAll) setPf((v) => clamp(Math.round(v - (vx * 180) / (245 * polScale)), 0, Math.max(N - 1, 0))) },
+  })
+  const cols = Math.ceil(Math.sqrt(N * 1.25)) || 1
   const rows = Math.ceil(N / cols) || 1
-  const gap = Math.min(168, 1100 / cols, stageW ? (stageW - 48) / cols : 168, stageH ? (stageH - 130) / (rows * 1.06) : 168)
+  const gap = Math.min(260, (w - 48) / cols, (h - 130) / (rows * 1.06))
   // How far left of centre a pulled-out Polaroid lands, kept inside the stage
-  const pulled = stageW ? Math.max(0, Math.min(525, stageW / 2 - 160)) : 525
+  const pulled = Math.max(0, Math.min(525, w / 2 - 24 - 136 * polScale))
 
   // ---------- Work table hover
   const [wh, setWh] = useState<string | null>(null)
@@ -238,6 +315,8 @@ export default function Home({
   const switchTo = (m: Mode) => {
     setMode(m)
     setWorkOpen(false)
+    if (aboutCovers) setAboutOpen(false)
+    window.history.replaceState(null, '', m === 'ring' ? '/' : `/?view=${m}`)
   }
 
   const views: [Mode, string][] = [
@@ -253,21 +332,21 @@ export default function Home({
         settings={settings}
         workOpen={workOpen}
         aboutOpen={aboutOpen}
-        onWork={() => { setWorkOpen(!workOpen); setWh(null) }}
-        onAbout={() => setAboutOpen(!aboutOpen)}
+        onWork={() => { setWorkOpen(!workOpen); setWh(null); if (aboutCovers) setAboutOpen(false) }}
+        onAbout={() => { setAboutOpen(!aboutOpen); if (aboutCovers) setWorkOpen(false) }}
       />
 
       <main className="stage">
-        <section ref={stage} aria-label="Work" style={{ flex: '1 1 auto', minWidth: 0, position: 'relative', overflow: 'hidden' }}>
+        <section ref={stageRef} className={ready ? undefined : 'measuring'} aria-label="Work" style={{ flex: '1 1 auto', minWidth: 0, position: 'relative', overflow: 'hidden' }}>
           <h1 className="sr-only">{settings.name}, {settings.roleLine}</h1>
-          {/* The Work panel covers the views, so keep them out of keyboard and screen reader reach */}
-          <div inert={workOpen}>
+          {/* Work covers the views, so keep them out of keyboard and screen reader reach */}
+          <div inert={workOpen || (aboutCovers && aboutOpen)}>
           {/* RING */}
           {mode === 'ring' && (
-            <div className="view" onWheel={ringWheel}>
-              <div className="ring" style={{ willChange: gp === p ? 'auto' : 'transform', transform: `translateY(${(270 * s * z).toFixed(1)}px) scale(${s.toFixed(3)}) rotate(${(-rot).toFixed(2)}deg)` }}>
+            <div className="view" onWheel={ringWheel} {...ringDrag}>
+              <div className="ring" style={{ top: ringTop, willChange: gp === p && gspin === spin ? 'auto' : 'transform', transform: `translateY(${(ringR * s * z).toFixed(1)}px) rotate(${(-rot).toFixed(2)}deg)` }}>
                 {ringFrames.map((fr, i) => !fr.project ? (
-                  <span key={fr.key} className="ph" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, width: 46, height: 58, fontSize: 6, transform: ringSpot(i) }}>{String(i + 1).padStart(2, '0')}</span>
+                  <span key={fr.key} className="ph ring-empty" aria-hidden="true" style={{ position: 'absolute', left: 0, top: 0, ...ringBlank, transform: ringSpot(i) }} />
                 ) : (
                   <Link
                     key={fr.key}
@@ -280,15 +359,15 @@ export default function Home({
                     style={{ transform: ringSpot(i) }}
                   >
                     {fr.img ? (
-                      <img src={src(fr.img, 480)} alt="" width={46} height={Math.round(46 / ratio(fr.img))} decoding="async" style={{ width: 46, height: 'auto' }} />
+                      <img src={src(fr.img, ringWidth(i))} alt="" width={fr.img.width} height={fr.img.height} decoding="async" draggable={false} className="ring-shadow" style={{ width: ringThumb * s * Math.min(1, 1.5 * ratio(fr.img)), height: 'auto' }} />
                     ) : (
-                      <span className="ph" style={{ width: 46, height: 58, fontSize: 6 }}>{String(i + 1).padStart(2, '0')}</span>
+                      <span className="ph ring-shadow" style={ringBlank}>{String(i + 1).padStart(2, '0')}</span>
                     )}
                   </Link>
                 ))}
               </div>
-              <p className="ring-centre" style={{ opacity: z < 0.15 ? 1 : 0 }}>
-                {hov ? `${hov.client}, ${hov.title}` : settings.tagline}
+              <p className="ring-centre" style={{ top: ringTop, opacity: z < 0.15 && ringR > 90 ? 1 : 0 }}>
+                {phone && spun && atTop?.project ? <>{atTop.project.client}<br /><span className="muted">{atTop.project.title}</span></> : hov && !phone ? `${hov.client}, ${hov.title}` : settings.tagline}
               </p>
               <div className="zoom">
                 <button type="button" aria-label="Zoom out" onClick={() => clampP(p > 1 ? Math.round(p) - 1 : 0)}>
@@ -310,7 +389,7 @@ export default function Home({
 
           {/* STACK */}
           {mode === 'stack' && (
-            <div className="view" onWheel={(e) => step(e, (d) => setSf(Math.max(0, Math.min(f + d, stackVis.length - 1))))}>
+            <div className="view" onWheel={(e) => step(e, (d) => setSf(clamp(Math.round(f) + d, 0, maxS)))} {...stackDrag}>
               {stackNow && (
                 <div className="stack-now">
                   <span>{stackNow.title}</span>
@@ -324,14 +403,14 @@ export default function Home({
                   const a = Math.abs(d)
                   const sg = Math.sign(d)
                   const lerp = (p0: number, p1: number, t: number) => p0 + (p1 - p0) * Math.max(0, Math.min(t, 1))
-                  const x = sg * (a <= 1 ? a * 290 : a <= 2 ? lerp(290, 440, a - 1) : 440 + (a - 2) * 24)
+                  const x = sg * stackGap * (a <= 1 ? a * 290 : a <= 2 ? lerp(290, 440, a - 1) : 440 + (a - 2) * 24)
                   const sx = a <= 1 ? lerp(0.92, 0.78, a) : lerp(0.78, 0.62, a - 1)
-                  const sc = a <= 1 ? lerp(1, 0.9, a) : lerp(0.9, 0.94, a - 1)
+                  const sc = stackScale * (a <= 1 ? lerp(1, 0.9, a) : lerp(0.9, 0.94, a - 1))
                   const style = {
                     zIndex: 100 - Math.round(a * 2),
                     transform: `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${(-x * 0.58).toFixed(1)}px) skewY(-24deg) scale(${(sx * sc).toFixed(3)}, ${sc.toFixed(3)})`,
                   }
-                  const photo = <Photo img={fr.img} width={190} className="frame-shadow" label={fr.project?.client} />
+                  const photo = <Photo img={fr.img} width={190} className="stack-shadow" label={fr.project?.client} />
                   return fr.project ? (
                     <Link key={fr.key} href={`/work/${fr.project.slug}`} aria-label={`${fr.project.client}, ${fr.project.title}`} onFocus={() => setSf(k)} style={style}>{photo}</Link>
                   ) : (
@@ -339,9 +418,9 @@ export default function Home({
                   )
                 })}
               </div>
-              <nav className="filters" aria-label="Filter">
+              <nav className="filters" aria-label="Filter" onPointerDown={(e) => e.stopPropagation()}>
                 {['all', ...cats].map((c) => (
-                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(0) }}>
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
                     {c === 'all' ? 'all' : c}<sup>{count(c)}</sup>
                   </button>
                 ))}
@@ -351,24 +430,25 @@ export default function Home({
 
           {/* LIST: names glide continuously with the scroll, then settle on the nearest one */}
           {mode === 'list' && (
-            <div className="view" onWheel={listWheelFrame} style={{ padding: 24 }}>
+            <div className="view" onWheel={listWheelFrame} {...listDrag} style={{ padding: 24 }}>
               <h2 className="label">Selected work</h2>
               {!projects.length && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add projects in the dashboard and they’ll appear here.</p>}
-              <div className="list-names" aria-label="Projects">
+              <div className="list-names" aria-label="Projects" style={{ top: listTop }}>
                 {projects.map((x, i) => {
                   const d = i - glp
                   const ad = Math.abs(d)
-                  const y = Math.sign(d) * (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10)
-                  const sc = Math.max(0.27, 1 - 0.3 * ad)
-                  const shade = Math.round(17 + Math.min(ad, 1) * 90)
+                  const y = Math.sign(d) * (phone ? (ad <= 1 ? ad * 50 : 50 + (ad - 1) * 36 - Math.max(0, ad - 3) * 10) : listStep(LIST_Y, ad, 14))
+                  const sc = phone ? Math.max(narrow ? 0.42 : 0.27, 1 - 0.3 * ad) : listStep(LIST_SIZE, ad) / LIST_SIZE[0]
+                  const shade = Math.round(phone ? 17 + Math.min(ad, 1) * 90 : listStep(LIST_GREY, ad))
                   const style: React.CSSProperties = {
                     position: 'absolute',
                     left: '50%',
                     top: 0,
                     whiteSpace: 'nowrap',
-                    fontSize: 44,
+                    fontSize: Math.min(narrow ? 38 : 44, (w - 40) / (x.client.length * 0.8)),
                     color: `rgb(${shade},${shade},${shade})`,
-                    opacity: ad > 5 ? 0 : 1,
+                    opacity: !phone ? 1 : ad > 5 ? 0 : sideways ? clamp(2.5 - 1.5 * ad, 0, 1) : d < 0 ? clamp(2.5 - 2 * ad, 0, 1) : clamp(4 - ad, 0, 1),
+                    visibility: narrow && (d < -1.25 || d > 3.25) ? 'hidden' : undefined,
                     transform: `translate(-50%, -50%) translateY(${y.toFixed(1)}px) scale(${sc.toFixed(3)})`,
                   }
                   return i === picked ? (
@@ -379,8 +459,8 @@ export default function Home({
                 })}
               </div>
               {current && (
-                <Link href={`/work/${current.slug}`} className="list-preview">
-                  <Photo img={current.cover} width={190} label="Preview" />
+                <Link href={`/work/${current.slug}`} className="list-preview" style={narrow ? undefined : { width: listPhoto }}>
+                  <Photo img={current.cover} width={listPhoto} label="Preview" />
                   <span className="name">{current.title}</span>
                   <span className="muted">{current.year}</span>
                 </Link>
@@ -390,18 +470,28 @@ export default function Home({
 
           {/* POLAROIDS */}
           {mode === 'polaroid' && (
-            <div className="view pol" onWheel={polWheel}>
+            <div className={`view pol${phone && polAll ? ' pol-all' : ''}`} onWheel={phone && polAll ? undefined : polWheel} {...polDrag}>
               <p style={{ position: 'absolute', left: 24, top: 22, margin: 0 }}>{new Date().getFullYear()}</p>
-              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? Math.floor(N / 2) : N + 1); setPol(-1) })}>
+              <button type="button" className="icon-btn" aria-label={polAll ? 'Back to the curve' : 'Show all Polaroids'} onClick={() => polToggle(() => { setPf(polAll ? polRest : N + 1); setPol(-1) })}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3" cy="3" r="1.4" fill="currentColor" /><circle cx="9" cy="3" r="1.4" fill="currentColor" /><circle cx="3" cy="9" r="1.4" fill="currentColor" /><circle cx="9" cy="9" r="1.4" fill="currentColor" /></svg>
               </button>
-              <div className="pol-space">
+              {phone && polAll ? (
+                <div className="pol-grid" onPointerDown={(e) => e.stopPropagation()}>
+                  {pols.map((item, i) => (
+                    <button key={item._id} type="button" aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`} onClick={() => { setPf(i); setPol(i) }} style={{ rotate: `${((i * 37) % 7) - 3}deg` }}>
+                      {item.image ? <Photo img={item.image} sizes="33vw" className="pol-shadow" /> : <span className="pol-blank pol-shadow"><span /></span>}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+              <div className="pol-space" style={{ top: polTop, transform: `scale(${polScale.toFixed(3)})`, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)' }}>
                 {pols.map((item, i) => {
                   const t = i - gpf
                   const th = t * 0.2
                   const R = 950
                   const x = R * Math.sin(th)
-                  const zz = R * Math.cos(th) - R * 0.72
+                  // Behind an open Polaroid in the centre, the rest step back so none shows through it
+                  const zz = R * Math.cos(th) - R * 0.72 - (pol >= 0 && polCentred ? 150 : 0)
                   const y = -t * 30 + 60 * Math.sin(t * 0.35)
                   let tf = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, ${zz.toFixed(1)}px) rotateY(${(th * 57.3).toFixed(1)}deg)`
                   let zi = Math.round(2000 + zz)
@@ -409,12 +499,15 @@ export default function Home({
                   if (polAll) {
                     const c = i % cols
                     const r = Math.floor(i / cols)
-                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${Math.min(0.86, gap / 175).toFixed(2)})`
+                    tf = `translate(-50%, -50%) translate3d(${((c - (cols - 1) / 2) * gap).toFixed(0)}px, ${((r - (rows - 1) / 2) * gap * 1.06 - 10).toFixed(0)}px, 0px) rotate(${((i * 37) % 7) - 3}deg) scale(${(gap / 195).toFixed(2)})`
                     zi = 2000 + i
                     op = 1
                   }
+                  if (pol >= 0) op = Math.min(op, polCentred ? 0.15 : 0.9)
                   if (pol === i) {
-                    tf = `translate(-50%, -50%) translate3d(${(-pulled * 0.7).toFixed(1)}px, -18px, 300px) scale(1.27)`
+                    tf = polCentred
+                      ? `translate(-50%, -50%) translate3d(0, -20px, 200px) scale(${polZoom.toFixed(3)})`
+                      : `translate(-50%, -50%) translate3d(${((-pulled * 0.7) / polScale).toFixed(1)}px, -18px, 300px) scale(1.27)`
                     zi = 3000
                     op = 1
                   }
@@ -424,21 +517,22 @@ export default function Home({
                       type="button"
                       aria-label={item.caption ? `Polaroid: ${item.caption}` : `Polaroid ${i + 1}`}
                       aria-pressed={pol === i}
-                      onClick={() => polToggle(() => setPol(pol === i ? -1 : i))}
+                      onClick={() => polToggle(() => { setPol(pol === i ? -1 : i); if (polCentred) setPf(i) })}
                       onFocus={(e) => { if (!polAll && e.currentTarget.matches(':focus-visible')) { setPf(i); setPol(-1) } }}
                       style={{ transform: tf, zIndex: zi, opacity: op, transition: reduce || !polAnim ? 'none' : 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s' }}
                     >
                       {item.image ? (
-                        <Photo img={item.image} width={150} zoom={1.8} className="frame-shadow" />
+                        <Photo img={item.image} width={150} zoom={3} className="pol-shadow" />
                       ) : (
-                        <span className="pol-blank frame-shadow" style={{ display: 'block' }}><span /></span>
+                        <span className="pol-blank pol-shadow" style={{ display: 'block' }}><span /></span>
                       )}
                     </button>
                   )
                 })}
               </div>
+              )}
               {pol >= 0 && pols[pol]?.caption && (
-                <p className="pol-cap" style={{ left: `calc(50% - ${pulled}px)`, top: 'calc(48% + 215px)' }}>{pols[pol].caption}</p>
+                <p className="pol-cap" style={polCentred ? { left: '50%', top: `calc(${polTop} + ${(((polTall / 2) * polZoom - 20) * 1.25 * polScale + (sideways ? 18 : 30)).toFixed(0)}px)` } : { left: `calc(50% - ${pulled}px)`, top: `calc(48% + ${((polTall * 0.907 - 26) * polScale + h * 0.026 + 24).toFixed(0)}px)` }}>{pols[pol].caption}</p>
               )}
               {!N && <p className="empty" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Add Polaroids in the dashboard.</p>}
             </div>
@@ -464,7 +558,7 @@ export default function Home({
                   </thead>
                   <tbody>
                     {projects.map((x, i) => inF(x) && (
-                      <tr key={x._id} onMouseEnter={() => setWh(x._id)} style={{ color: !wh || wh === x._id ? 'var(--ink)' : 'var(--muted)' }}>
+                      <tr key={x._id} onMouseEnter={() => { if (!phone) setWh(x._id) }} onClick={() => { if (phone) router.push(`/work/${x.slug}`) }} style={{ color: !wh || wh === x._id ? 'var(--ink)' : '#9a9a9a' }}>
                         <td>P{String(i + 1).padStart(2, '0')}</td>
                         <td>{x.client}</td>
                         <td><Link href={`/work/${x.slug}`} onFocus={() => setWh(x._id)} style={{ textDecoration: 'underline' }}>{x.title}</Link></td>
@@ -477,9 +571,11 @@ export default function Home({
                 {wh && (() => {
                   const x = projects.find((y) => y._id === wh)
                   const imgs = x ? ([x.cover, ...x.gallery].filter(Boolean) as Img[]).slice(0, 4) : []
-                  return x && imgs.length ? (
+                  return x ? (
                     <Link href={`/work/${x.slug}`} className="strip" aria-label={`Open ${x.client}`}>
-                      {imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)}
+                      {imgs.length
+                        ? imgs.map((im, k) => <img key={k} src={src(im, 600)} alt="" width={im.width} height={im.height} />)
+                        : [1, 2, 3, 4].map((k) => <span key={k} className="ph">{x.client} {k}</span>)}
                     </Link>
                   ) : null
                 })()}
@@ -490,9 +586,9 @@ export default function Home({
 
           <nav className="switch" aria-label="View">
             {views.map(([id, label]) => (
-              <button key={id} type="button" aria-pressed={mode === id && !workOpen} onClick={() => switchTo(id)}>{label}</button>
+              <button key={id} type="button" aria-pressed={mode === id && !workOpen && !(aboutCovers && aboutOpen)} onClick={() => switchTo(id)}>{label}</button>
             ))}
-            <Link href="/shop">{L.shop}</Link>
+            <Link href="/shop" className="switch-shop">{L.shop}</Link>
           </nav>
         </section>
 
@@ -507,7 +603,7 @@ export default function Home({
               {settings.email && <p><a href={`mailto:${settings.email}`} style={{ textDecoration: 'underline' }}>{settings.email}</a></p>}
               {settings.instagram && <p><a href={settings.instagram} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>Instagram</a></p>}
             </div>
-            <button type="button" className="pill" onClick={() => setAboutOpen(false)} style={{ alignSelf: 'flex-start' }}>Close</button>
+            <button type="button" className="pill" onClick={() => setAboutOpen(false)}>Close</button>
           </aside>
         )}
       </main>
