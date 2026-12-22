@@ -29,6 +29,8 @@ let introPlayed = false
 const LINGER = 2500 // how long the Ring and Stack hold still after someone moves them
 const RING_MS = 800 // one photo's move in the Ring, however hard the scroll
 const RING_REST = 300 // pause on each photo while someone keeps scrolling
+const STACK_MS = 600 // one photo's move in the Stack
+const STACK_REST = 150
 const LIST_MS = 450 // one name's move in the List
 const LIST_REST = 60
 const SWAP = 350 // crossfade between views
@@ -129,21 +131,7 @@ function useFrameWheel(apply: (dy: number) => void, sideways = false) {
   }
 }
 
-// Steps one item per wheel gesture (for the Stack).
-function useStepper() {
-  const acc = useRef(0)
-  const last = useRef(0)
-  return (e: React.WheelEvent, fn: (dir: number) => void) => {
-    acc.current += wheelMove(e)
-    const now = Date.now()
-    if (Math.abs(acc.current) < 40 || now - last.current < 120) return
-    last.current = now
-    fn(acc.current > 0 ? 1 : -1)
-    acc.current = 0
-  }
-}
-
-// Moves one place per flick, however hard it is (for the Ring and List). Each move takes `ms`, and
+// Moves one place per flick, however hard it is (for the Ring, Stack and List). Each move takes `ms`, and
 // there is a pause of `rest` on each place while someone keeps scrolling.
 function useFlickSteps(go: (dir: number) => void, ms: number, rest: number) {
   const [read] = useState(flickReader)
@@ -193,7 +181,6 @@ export default function Home({
 }) {
   const L = settings.labels
   const reduce = useReducedMotion()
-  const step = useStepper()
 
   const [mode, setMode] = useState<Mode>(initialView || 'ring')
   const [workOpen, setWorkOpen] = useState(initialPanel === 'work')
@@ -435,13 +422,22 @@ export default function Home({
   const inStack = (v: number) => (stackLoops ? v : clamp(v, 0, maxS))
   const f = inStack(sf)
   const [stackHov, setStackHov] = useState<number | null>(null)
-  const gf = useGlide(f, glide(0.13), reduce)
+  const stackPace = useRef(0) // set while the Stack moves by whole photos; 0 lets it follow a finger or drift
+  const gf = useGlide(f, glide(0.13), reduce, stackPace)
+  const stackFlick = useFlickSteps((dir) => {
+    touched()
+    stackPace.current = STACK_MS
+    // It may have drifted between two photos, so go to the next one that is a real move away
+    setSf((v) => inStack(dir > 0 ? Math.floor(inStack(v) + 0.15) + 1 : Math.ceil(inStack(v) - 0.15) - 1))
+  }, STACK_MS, STACK_REST)
+  const stackStill = () => { stackFlick.stop(); stackPace.current = 0 }
+  useEffect(() => stackFlick.stop, [mode, workOpen, aboutOpen, stackFlick])
   const stackNow = stackVis[stackHov !== null && stackHov < stackN ? stackHov : stackN ? wrap(Math.round(f), stackN) : 0]?.project
   const stackH = sideways ? (h - 66) / 360 : h / 420
   const stackScale = Math.min(1, w / 370, stackH)
   const stackGap = Math.min(1, w / 650, stackH)
   const stackDrag = useDrag({
-    start: () => setTouching(true),
+    start: () => { stackStill(); setTouching(true) },
     move: (dx) => setSf((v) => inStack(inStack(v) - dx / (290 * stackGap))),
     end: (vx) => { touched(); setTouching(false); setSf((v) => inStack(Math.round(inStack(v) - (vx * 150) / (290 * stackGap)))) },
   })
@@ -459,7 +455,7 @@ export default function Home({
       last = now
       if (now > quiet.current) {
         if (mode === 'ring') { ringPace.current = 0; setSpin((v) => v - (dt * 0.00344) / (ringTurned(Math.floor(v) + 1) - ringTurned(Math.floor(v)))) }
-        else setSf((v) => v + dt * 0.00055)
+        else { stackPace.current = 0; setSf((v) => v + dt * 0.00055) }
       }
       raf = requestAnimationFrame(tick)
     }
@@ -657,7 +653,7 @@ export default function Home({
 
           {/* STACK */}
           {(mode === 'stack' || was === 'stack') && (
-            <div className={viewClass('stack')} inert={mode !== 'stack'} onWheel={(e) => { touched(); step(e, (d) => setSf(inStack(Math.round(f) + d))) }} {...stackDrag}>
+            <div className={viewClass('stack')} inert={mode !== 'stack'} onWheel={(e) => { touched(); stackFlick.wheel(e) }} {...stackDrag}>
               {stackNow && (
                 <div className="stack-now">
                   <span>{stackNow.title}</span>
@@ -685,7 +681,7 @@ export default function Home({
                     <FadeLink key={fr.key} href={`/work/${fr.project.slug}`} aria-label={`${fr.project.client}, ${fr.project.title}`}
                       onMouseEnter={() => { if (!phone) setStackHov(k) }}
                       onMouseLeave={() => setStackHov(null)}
-                      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) { setSf((v) => (stackLoops ? near(k, v, stackN) : k)); setStackHov(k) } }}
+                      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) { stackStill(); setSf((v) => (stackLoops ? near(k, v, stackN) : k)); setStackHov(k) } }}
                       onBlur={() => setStackHov(null)}
                       style={style}>{photo}</FadeLink>
                   ) : (
@@ -695,7 +691,7 @@ export default function Home({
               </div>
               <nav className="filters" aria-label="Filter" onPointerDown={(e) => e.stopPropagation()}>
                 {['all', ...cats].map((c) => (
-                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { touched(); setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
+                  <button key={c} type="button" aria-pressed={filter === c} onClick={() => { touched(); stackStill(); setFilter(c); setSf(Math.floor(count(c) / 2)) }}>
                     {c === 'all' ? 'all' : c}<sup>{count(c)}</sup>
                   </button>
                 ))}
