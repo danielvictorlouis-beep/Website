@@ -7,6 +7,7 @@ import type { Polaroid, Project, Settings, Img } from '@/lib/data'
 import { src, ratio } from '@/lib/img'
 import { ABOUT_COVERS, NARROW, PHONE, useDrag, useMedia, useSize } from '@/lib/touch'
 import { INTRO_END, LEAVE_END, LEAVE_FADE, SPREAD, clamp01, ease, half, introStage, mix, near, usePresence, wrap } from '@/lib/motion'
+import { flickReader } from '@/lib/flick'
 import { ringLayout, ringShape } from '@/lib/ring'
 import Bars from './Bars'
 import { FadeLink, plainClick } from './PageFade'
@@ -26,6 +27,8 @@ const CAT_ORDER = Object.keys(CAT_LABEL)
 // The opening plays once per visit, not every time someone comes back to the home page.
 let introPlayed = false
 const LINGER = 2500 // how long the Ring and Stack hold still after someone moves them
+const RING_MS = 800 // one photo's move in the Ring, however hard the scroll
+const RING_REST = 300 // pause on each photo while someone keeps scrolling
 const SWAP = 350 // crossfade between views
 
 function useReducedMotion() {
@@ -49,7 +52,8 @@ function frames(projects: Project[], n: number): Frame[] {
 }
 
 // Eases a value toward its target on every screen refresh (no CSS transitions to fight).
-function useGlide(target: number, k = 0.14, instant = false) {
+// With `pace` set to a time in ms, it takes that long instead, starting and stopping softly.
+function useGlide(target: number, k = 0.14, instant = false, pace?: { current: number }) {
   const [v, setV] = useState(target)
   const cur = useRef(target)
   const tgt = useRef(target)
@@ -57,25 +61,46 @@ function useGlide(target: number, k = 0.14, instant = false) {
   const speed = useRef(k)
   tgt.current = target
   speed.current = k
+  const vel = useRef(0) // per ms
+  const move = useRef<{ from: number; vel: number; ms: number; start: number } | null>(null)
   useEffect(() => {
     let last = 0
+    move.current = pace?.current && target !== cur.current ? { from: cur.current, vel: vel.current, ms: pace.current, start: 0 } : null
     const tick = (now: number) => {
       // k is the share covered in 1/60 s, so the speed is the same at any refresh rate
       const step = last ? Math.min((now - last) / (1000 / 60), 6) : 1
       last = now
       const d = tgt.current - cur.current
-      if (instant || Math.abs(d) < 0.0005) {
+      const m = move.current
+      if (m && !instant) {
+        if (!m.start) m.start = now - 1000 / 60
+        const u = Math.min((now - m.start) / m.ms, 1)
+        if (u < 1) {
+          // Carries on from the speed it already had, and arrives at rest
+          const next = m.from + (tgt.current - m.from) * u * u * (3 - 2 * u) + m.vel * m.ms * u * (1 - u) * (1 - u)
+          vel.current = (next - cur.current) / Math.max(step * (1000 / 60), 1)
+          cur.current = next
+          setV(next)
+          raf.current = requestAnimationFrame(tick)
+          return
+        }
+      }
+      if (instant || m || Math.abs(d) < 0.0005) {
+        move.current = null
+        vel.current = 0
         cur.current = tgt.current
         setV(tgt.current)
         raf.current = null
         return
       }
-      cur.current += d * (1 - Math.pow(1 - speed.current, step))
+      const by = d * (1 - Math.pow(1 - speed.current, step))
+      vel.current = by / Math.max(step * (1000 / 60), 1)
+      cur.current += by
       setV(cur.current)
       raf.current = requestAnimationFrame(tick)
     }
     if (!raf.current) raf.current = requestAnimationFrame(tick)
-  }, [target, instant])
+  }, [target, instant, pace])
   useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current) }, [])
   return v
 }
@@ -102,7 +127,7 @@ function useFrameWheel(apply: (dy: number) => void, sideways = false) {
   }
 }
 
-// Steps one item per wheel gesture (for Stack and List).
+// Steps one item per wheel gesture (for the Stack).
 function useStepper() {
   const acc = useRef(0)
   const last = useRef(0)
@@ -202,50 +227,57 @@ export default function Home({
   // The opening: t runs from 0 to INTRO_END. Scrolling and dragging start working once it has finished.
   const [t, setT] = useState(() => (introPlayed || mode !== 'ring' || initialPanel ? INTRO_END : 0))
   const intro = t < INTRO_END
-  const gspin = useGlide(intro ? 0 : spin, glide(0.08), reduce)
+  const ringPace = useRef(0) // set while the Ring moves by whole photos; 0 lets it follow a finger or drift
+  const gspin = useGlide(intro ? 0 : spin, glide(0.08), reduce, ringPace)
   const [hov, setHov] = useState<Project | null>(null)
-  const gp = useGlide(intro ? 0 : p, 0.08, reduce)
+  const zoomPace = useRef(RING_MS)
+  const gp = useGlide(intro ? 0 : p, 0.08, reduce, zoomPace)
   const z = gp
   const s = 1 + z * (ringZoom - 1)
   const rot = ringTurned(gspin)
   const topIndex = Math.round(gspin)
   const atTop = ringFrames[((topIndex % ringN) + ringN) % ringN]
-  const zoomIn = () => { if (intro) return; touched(); setP(1); setSpin((v) => Math.round(v) + (p > 0 ? 1 : 0)) }
-  const zoomOut = () => { if (intro) return; touched(); setP(0) }
+  const zoomIn = () => { if (intro) return; touched(); ringStill(); ringPace.current = RING_MS; setP(1); setSpin((v) => Math.round(v) + (p > 0 ? 1 : 0)) }
+  const zoomOut = () => { if (intro) return; touched(); ringStill(); setP(0) }
   // The circle loads small photos. Zoomed in, the ones near the top swap to sharper copies if they are drawn big enough to need them.
   const ringWidth = (i: number) => {
     const away = (((i - topIndex) % ringN) + ringN) % ringN
     return p > 0 && ringThumb * ringZoom > 170 && Math.min(away, ringN - away) <= 3 ? 960 : 480
   }
   // p is the zoom (0 whole circle, 1 close up) and spin the turn, counted in photos and free to go either way.
-  // The first scroll does both at once, in whichever direction it goes.
-  const ringSettle = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const spinNow = useRef(0)
-  spinNow.current = spin
-  const ringRaw = useRef({ at: 0, spin: 0 }) // where the scroll itself got to, before it settled on a photo
-  const ringWheel = useFrameWheel((move) => {
+  // Each flick moves exactly one photo at a steady pace. The first one also zooms in.
+  const [readFlick] = useState(flickReader)
+  const ringBusy = useRef(0) // when the current move ends
+  const ringNext = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function ringStill() {
+    if (ringNext.current) clearTimeout(ringNext.current)
+    ringNext.current = null
+  }
+  const ringStep = (dir: number) => {
+    touched()
+    ringBusy.current = performance.now() + RING_MS
+    ringPace.current = RING_MS
+    setP(1)
+    // The circle may have drifted between two photos, so go to the next one that is a real move away
+    setSpin((v) => (dir > 0 ? Math.floor(v + 0.15) + 1 : Math.ceil(v - 0.15) - 1))
+  }
+  const ringWheel = (e: React.WheelEvent) => {
+    const { dir, held } = readFlick(e.deltaX, e.deltaY, e.timeStamp)
     if (intro || leave) return
     touched()
-    // A Mac mouse or trackpad keeps sending large movements after a flick, so each one is limited
-    const d = clamp(move, -80, 80)
-    setP((v) => Math.min(v + Math.abs(d) / 800, 1))
-    // A brief pause within one flick must not count as two
-    const now = performance.now()
-    const to = (now - ringRaw.current.at < 300 ? ringRaw.current.spin : spinNow.current) + d / 450
-    ringRaw.current = { at: now, spin: to }
-    setSpin(to)
-    if (ringSettle.current) clearTimeout(ringSettle.current)
-    ringSettle.current = setTimeout(() => {
-      setP((v) => (v > 0.08 ? 1 : 0))
-      // Finish on a photo, in the direction of the scroll
-      setSpin(d > 0 ? Math.ceil(to - 0.15) : Math.floor(to + 0.15))
-    }, 220)
-  }, true)
-  useEffect(() => () => { if (ringSettle.current) clearTimeout(ringSettle.current) }, [])
+    const wait = ringBusy.current - performance.now()
+    if (dir) {
+      ringStill()
+      // A second flick during a move waits for it to finish
+      if (wait > 0) ringNext.current = setTimeout(() => { ringNext.current = null; ringStep(dir) }, wait)
+      else ringStep(dir)
+    } else if (held && wait < -RING_REST && !ringNext.current) ringStep(held)
+  }
+  useEffect(() => ringStill, [mode, workOpen, aboutOpen])
   // Escape goes back to the whole circle
   useEffect(() => {
     if (mode !== 'ring' || !p || sideways || workOpen || aboutOpen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setP(0) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { ringStill(); setP(0) } }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [mode, p, sideways, workOpen, aboutOpen])
@@ -272,10 +304,19 @@ export default function Home({
   const blank = ringShape(1 / 1.26)
   const ringBlank = { width: ringThumb * s * blank.w, height: ringThumb * s * blank.h, fontSize: ringThumb * s * 0.13 }
   const ringLast = useRef({ x: 0, y: 0 })
+  const ringFrom = useRef(0)
   const ringDrag = useDrag({
-    start: () => { if (!intro) { setTouching(true); setSpun(true) } },
+    start: () => { if (intro) return; ringStill(); ringPace.current = 0; ringFrom.current = Math.round(spin); setTouching(true); setSpun(true) },
     move: (dx, dy, at) => { if (intro) return; ringLast.current = at; setSpin((v) => v - ringTurn(dx, dy, at)) },
-    end: (vx, vy) => { if (intro) return; touched(); setTouching(false); setSpin((v) => Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))) },
+    end: (vx, vy) => { if (intro) return; touched(); setTouching(false); 
+      ringPace.current = RING_MS
+      const from = ringFrom.current
+      setSpin((v) => {
+        const to = Math.round(v - ringTurn(vx * 200, vy * 200, ringLast.current))
+        // Close up, a flick of the finger also goes one photo at most, unless it was dragged further
+        return p > 0 ? clamp(to, Math.min(from - 1, Math.round(v)), Math.max(from + 1, Math.round(v))) : to
+      })
+    },
   })
 
   // Play the opening once the first photos have arrived, or after a second if they are slow.
@@ -395,7 +436,7 @@ export default function Home({
       const dt = Math.min(now - last, 50)
       last = now
       if (now > quiet.current) {
-        if (mode === 'ring') setSpin((v) => v - (dt * 0.00344) / (ringTurned(Math.floor(v) + 1) - ringTurned(Math.floor(v))))
+        if (mode === 'ring') { ringPace.current = 0; setSpin((v) => v - (dt * 0.00344) / (ringTurned(Math.floor(v) + 1) - ringTurned(Math.floor(v)))) }
         else setSf((v) => v + dt * 0.00055)
       }
       raf = requestAnimationFrame(tick)
