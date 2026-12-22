@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { FadeLink as Link } from './PageFade'
 import { useEffect, useState } from 'react'
 import type { Settings } from '@/lib/data'
 
@@ -47,28 +47,28 @@ export default function Bars({
       {onWork ? (
         <button type="button" className="pill bar" aria-expanded={!!workOpen} onClick={onWork}>
           <span>{L.work}</span>
-          <span className="plus" aria-hidden="true">{workOpen ? '−' : '+'}</span>
+          <span className="plus" aria-hidden="true" />
         </button>
       ) : (
         <Link href="/?panel=work" className="pill bar">
           <span>{L.work}</span>
-          <span className="plus" aria-hidden="true">+</span>
+          <span className="plus" aria-hidden="true" />
         </Link>
       )}
       {onAbout ? (
         <button type="button" className="pill bar" aria-expanded={!!aboutOpen} onClick={onAbout}>
           <span>{L.about}</span>
-          <span className="plus" aria-hidden="true">{aboutOpen ? '−' : '+'}</span>
+          <span className="plus" aria-hidden="true" />
         </button>
       ) : (
         <Link href="/?panel=about" className="pill bar">
           <span>{L.about}</span>
-          <span className="plus" aria-hidden="true">+</span>
+          <span className="plus" aria-hidden="true" />
         </Link>
       )}
       <button type="button" className="pill menu-btn" aria-expanded={menu || !!panel} onClick={() => (menu ? setMenu(false) : panel ? panel() : setMenu(true))}>
         <span>{menu || panel ? 'Close' : 'Menu'}</span>
-        <span className="plus" aria-hidden="true">{menu || panel ? '−' : '+'}</span>
+        <span className="plus" aria-hidden="true" />
       </button>
       {menu && (
         <nav className="menu" aria-label="Menu">
@@ -79,7 +79,7 @@ export default function Bars({
       )}
       <Link href="/shop" className="pill bar" aria-current={current === 'shop' ? 'page' : undefined}>
         <span>{L.shop}</span>
-        <span className="plus" aria-hidden="true">+</span>
+        <span className="plus" aria-hidden="true" />
       </Link>
     </header>
   )

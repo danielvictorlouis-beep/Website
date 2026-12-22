@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import '@fontsource-variable/archivo/wdth.css'
 import '@fontsource-variable/inter-tight/wght.css'
+import Cursor from '@/components/Cursor'
+import PageFade from '@/components/PageFade'
 import { getSettings } from '@/lib/data'
 import './globals.css'
 
@@ -18,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>{children}<PageFade /><Cursor /></body>
     </html>
   )
 }

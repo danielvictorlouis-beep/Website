@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { FadeLink as Link } from './PageFade'
 import { useState } from 'react'
 import type { Product } from '@/lib/data'
 import Photo from './Photo'

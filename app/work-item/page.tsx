@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { FadeLink as Link } from '@/components/PageFade'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import Bars from '@/components/Bars'

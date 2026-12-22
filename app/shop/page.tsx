@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { FadeLink as Link } from '@/components/PageFade'
 import Bars from '@/components/Bars'
 import ShopGrid from '@/components/ShopGrid'
 import { getProducts, getSettings } from '@/lib/data'
